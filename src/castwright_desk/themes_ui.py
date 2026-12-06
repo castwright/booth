@@ -125,6 +125,7 @@ class ThemeDialog(QDialog):
         self.engine = engine
         self._was = (themes.kept_id, themes.kept_stylesheet())
         self._choice: tuple[str, str | None] | None = None
+        self.editor: QDialog | None = None
         self._net = QNetworkAccessManager(self)
 
         self.list = QListWidget()
@@ -139,6 +140,10 @@ class ThemeDialog(QDialog):
         self.import_url.clicked.connect(self._import_url)
         self.export = QPushButton("Export…")
         self.export.clicked.connect(self.export_current)
+        self.edit_copy = QPushButton("Edit a copy…")
+        self.edit_copy.clicked.connect(lambda: self.edit(copy=True))
+        self.edit_own = QPushButton("Edit…")
+        self.edit_own.clicked.connect(lambda: self.edit(copy=False))
         self.use = QPushButton("Use this theme")
         self.use.setProperty("cwRole", "accent")
         self.use.setDefault(True)
@@ -147,7 +152,7 @@ class ThemeDialog(QDialog):
         cancel.clicked.connect(self.reject)
 
         tools = QHBoxLayout()
-        for b in (self.import_file, self.import_url, self.export):
+        for b in (self.import_file, self.import_url, self.export, self.edit_copy, self.edit_own):
             tools.addWidget(b)
         tools.addStretch(1)
         actions = QHBoxLayout()
@@ -164,7 +169,13 @@ class ThemeDialog(QDialog):
         if self.connected:
             self.reload()
         else:
-            for b in (self.import_file, self.import_url, self.export):
+            for b in (
+                self.import_file,
+                self.import_url,
+                self.export,
+                self.edit_copy,
+                self.edit_own,
+            ):
                 b.setEnabled(False)
             self.note.setText("Not connected: only the built-in themes are here.")
             self.fill(
@@ -214,6 +225,8 @@ class ThemeDialog(QDialog):
         t = item.data(Qt.ItemDataRole.UserRole)
         tid = t["id"]
         self.say(t.get("description") or "")
+        self.edit_own.setEnabled(self.connected and t.get("valid", True) and not t.get("builtin"))
+        self.edit_copy.setEnabled(self.connected and t.get("valid", True))
         if not self.connected:
             self._choice = (tid, None)
             self.themes.preview(tid, None)
@@ -223,6 +236,10 @@ class ThemeDialog(QDialog):
             css = r.get("stylesheet") if isinstance(r, dict) else None
             self._choice = (tid, css)
             self.themes.preview(tid, css)
+            if isinstance(r, dict) and (r.get("css") or "").strip():
+                extra = "Its extra CSS is for web pages; the desk ignores it."
+                note = self.note.text()
+                self.say(f"{note}\n{extra}" if note else extra)
 
         self.engine.call("themes.get", {"id": tid}, ok=got, err=self.say)
 
@@ -332,6 +349,35 @@ class ThemeDialog(QDialog):
             path = free_path(where, f"{tid}{EXTENSION}")
             path.write_text(source, encoding="utf-8")
             self.say(f"Saved to {path}")
+
+        self.engine.call("themes.get", {"id": tid}, ok=got, err=self.say)
+
+    def edit(self, copy: bool) -> None:
+        """Opens the token editor on the selected theme: a copy, or the theme itself if it's
+        one of the user's own."""
+        from .theme_editor import ThemeEditor, draft_from
+
+        item = self.list.currentItem()
+        if item is None or not self.connected:
+            return
+        tid = item.data(Qt.ItemDataRole.UserRole)["id"]
+
+        def got(r: Any) -> None:
+            if not isinstance(r, dict) or not r.get("valid"):
+                self.say("That theme can't be read, so it can't be edited.")
+                return
+            editor = ThemeEditor(self.themes, self.engine, draft_from(r, copy), not copy, self)
+            self.editor = editor
+
+            def closed(_result: int) -> None:
+                self.editor = None
+                if editor.saved_id:
+                    self.reload(select=editor.saved_id)
+                else:
+                    self._picked(self.list.currentItem())
+
+            editor.finished.connect(closed)
+            editor.open()
 
         self.engine.call("themes.get", {"id": tid}, ok=got, err=self.say)
 
