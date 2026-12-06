@@ -144,7 +144,7 @@ def test_a_scene_built_by_hand_is_what_the_engine_saved(qtbot, ed, engine):
         {
             "source": "blue",
             "transform": {"x": 100, "y": 50, "width": 960, "height": 540},
-            "crop": {"left": 16},
+            "crop": {"left": 16, "top": 0, "right": 0, "bottom": 0},
         },
     ]
     # What the panel shows is what the engine saved, item for item, and what it serves.
