@@ -26,6 +26,7 @@ from .connect_dialog import ConnectDialog
 from .connection import Connection, ConnectionStore, SavedConnectionError
 from .engine import Engine
 from .layouts import LAYOUT_VERSION, LayoutSync
+from .panels import PanelWidget, make_panel
 from .themes_ui import DeskThemes, ThemeDialog
 from .topbar import TopBar
 from .urldocks import UrlDocks, decode_state, encode_state
@@ -93,6 +94,7 @@ class MainWindow(QMainWindow):
         self.setTabPosition(Qt.DockWidgetArea.AllDockWidgetAreas, QTabWidget.TabPosition.North)
         # No central widget: every panel is a dock, the way the Tauri desk's are.
         self.docks: dict[str, QDockWidget] = {}
+        self.panels: dict[str, PanelWidget] = {}
         for p in PANELS:
             self.docks[p.id] = self._make_dock(p)
         # Web pages as docks (desk#5): made and dropped as layouts and the user ask.
@@ -129,12 +131,12 @@ class MainWindow(QMainWindow):
             | QDockWidget.DockWidgetFeature.DockWidgetMovable
             | QDockWidget.DockWidgetFeature.DockWidgetFloatable
         )
-        body = QLabel(f"{p.title}\n\nPlaceholder: the real panel is {p.issue}.")
-        body.setObjectName(f"placeholder-{p.id}")
-        body.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        body.setWordWrap(True)
-        body.setMinimumSize(120, 80)
-        dock.setWidget(body)
+        body = make_panel(p.id, self.settings)
+        if body is not None:
+            self.panels[p.id] = body
+            dock.setWidget(body)
+        else:
+            dock.setWidget(self._placeholder(p))
         self._follow_dock(dock)
         return dock
 
@@ -144,6 +146,15 @@ class MainWindow(QMainWindow):
         dock.topLevelChanged.connect(self._layout_changed)
         dock.visibilityChanged.connect(self._layout_changed)
         dock.installEventFilter(self)
+
+    @staticmethod
+    def _placeholder(p: Panel) -> QLabel:
+        body = QLabel(f"{p.title}\n\nPlaceholder: the real panel is {p.issue}.")
+        body.setObjectName(f"placeholder-{p.id}")
+        body.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        body.setWordWrap(True)
+        body.setMinimumSize(120, 80)
+        return body
 
     def default_layout(self) -> None:
         """Program and mixer down the left, scenes and health on the right: the OBS shape,
@@ -262,6 +273,8 @@ class MainWindow(QMainWindow):
         self.sync = LayoutSync(self, e, self.local, conn.url, parent=self)
         e.changed.connect(self._engine_changed)
         self.topbar.set_engine(e)
+        for panel in self.panels.values():
+            panel.set_engine(e)
         self.sync.show_local()
         e.start()
 
