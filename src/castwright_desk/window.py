@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from .connect_dialog import ConnectDialog
 from .connection import Connection, ConnectionStore, SavedConnectionError
+from .editor import SceneEditor
 from .engine import Engine
 from .layouts import LAYOUT_VERSION, LayoutSync
 from .panels import PanelWidget, make_panel
@@ -84,6 +85,7 @@ class MainWindow(QMainWindow):
         self.themes = themes
         self.engine: Engine | None = None
         self.sync: LayoutSync | None = None
+        self.editor = SceneEditor()
 
         self.setDockOptions(
             QMainWindow.DockOption.AllowTabbedDocks
@@ -132,7 +134,9 @@ class MainWindow(QMainWindow):
             | QDockWidget.DockWidgetFeature.DockWidgetFloatable
         )
         body = make_panel(p.id, self.settings)
-        if body is not None:
+        if p.id == "editor":
+            dock.setWidget(self.editor)
+        elif body is not None:
             self.panels[p.id] = body
             dock.setWidget(body)
         else:
@@ -273,6 +277,7 @@ class MainWindow(QMainWindow):
         self.sync = LayoutSync(self, e, self.local, conn.url, parent=self)
         e.changed.connect(self._engine_changed)
         self.topbar.set_engine(e)
+        self.editor.set_engine(e)
         for panel in self.panels.values():
             panel.set_engine(e)
         self.sync.show_local()
