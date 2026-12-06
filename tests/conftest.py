@@ -6,9 +6,16 @@ import os
 
 # Before anything imports Qt: draw offscreen, so a test run opens no windows.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# Chromium's sandbox needs user namespaces, which CI runners may not allow.
+os.environ.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
 
 import pytest
-from PySide6.QtCore import QObject, QSettings, Signal
+from PySide6.QtCore import QCoreApplication, QObject, QSettings, QStandardPaths, Qt, Signal
+
+# Qt WebEngine (the URL docks) needs this before the QApplication exists.
+QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
+# Keep the docks' web profile, and anything else written there, out of the real config.
+QStandardPaths.setTestModeEnabled(True)
 
 
 class FakeSocket(QObject):
