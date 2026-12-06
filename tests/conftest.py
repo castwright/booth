@@ -85,3 +85,51 @@ def settings(tmp_path):
 @pytest.fixture
 def keyring_fake():
     return FakeKeyring()
+
+
+class ShmWriter:
+    """A stand-in for the engine's frame-file writer (castwright_api::shm): the same header
+    and two slots, written the same way, so the desk's reader is tested against the format
+    rather than against itself."""
+
+    def __init__(self, path, width: int, height: int) -> None:
+        import mmap
+        import struct
+
+        self.path, self.width, self.height = str(path), width, height
+        self.size = width * height * 4
+        self.seq = 0
+        with open(self.path, "wb") as f:
+            f.truncate(64 + 2 * self.size)
+        self._f = open(self.path, "r+b")  # noqa: SIM115
+        self.mm = mmap.mmap(self._f.fileno(), 0)
+        struct.pack_into("<4sIII", self.mm, 0, b"CWBF", 1, width, height)
+        self.beat()
+
+    def beat(self, at_ms: int | None = None) -> None:
+        import struct
+        import time
+
+        struct.pack_into("<Q", self.mm, 24, at_ms if at_ms is not None else int(time.time() * 1000))
+
+    def fill(self, slot: int, bgra: bytes) -> None:
+        at = 64 + slot * self.size
+        self.mm[at : at + self.size] = bgra * (self.size // len(bgra))
+
+    def set_seq(self, seq: int) -> None:
+        import struct
+
+        self.seq = seq
+        struct.pack_into("<Q", self.mm, 16, seq)
+
+    def publish(self, bgra: bytes) -> int:
+        """Fills the slot the next frame goes in with one colour, then publishes it."""
+        n = self.seq + 1
+        self.fill(n % 2, bgra)
+        self.set_seq(n)
+        self.beat()
+        return n
+
+    def close(self) -> None:
+        self.mm.close()
+        self._f.close()

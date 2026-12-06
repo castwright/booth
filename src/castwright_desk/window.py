@@ -28,6 +28,7 @@ from .editor import SceneEditor
 from .engine import Engine
 from .layouts import LAYOUT_VERSION, LayoutSync
 from .panels import PanelWidget, make_panel
+from .preview import PreviewPanel
 from .themes_ui import DeskThemes, ThemeDialog
 from .topbar import TopBar
 from .urldocks import UrlDocks, decode_state, encode_state
@@ -86,6 +87,7 @@ class MainWindow(QMainWindow):
         self.engine: Engine | None = None
         self.sync: LayoutSync | None = None
         self.editor = SceneEditor()
+        self.preview = PreviewPanel()
 
         self.setDockOptions(
             QMainWindow.DockOption.AllowTabbedDocks
@@ -136,6 +138,8 @@ class MainWindow(QMainWindow):
         body = make_panel(p.id, self.settings)
         if p.id == "editor":
             dock.setWidget(self.editor)
+        elif p.id == "preview":
+            dock.setWidget(self.preview)
         elif body is not None:
             self.panels[p.id] = body
             dock.setWidget(body)
@@ -277,6 +281,7 @@ class MainWindow(QMainWindow):
         self.sync = LayoutSync(self, e, self.local, conn.url, parent=self)
         e.changed.connect(self._engine_changed)
         self.topbar.set_engine(e)
+        self.preview.set_engine(e)
         self.editor.set_engine(e)
         for panel in self.panels.values():
             panel.set_engine(e)

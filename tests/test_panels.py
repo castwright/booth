@@ -445,7 +445,7 @@ def test_the_window_uses_the_panels(qtbot, settings):
     qtbot.addWidget(w)
     for panel_id in FACTORIES:
         assert w.docks[panel_id].widget() is w.panels[panel_id]
-    assert w.docks["preview"].widget().objectName() == "placeholder-preview"
+    assert w.docks["preview"].widget() is w.preview
 
 
 def test_meter_colours_come_from_the_applied_theme():
