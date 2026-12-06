@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import http.server
-import os
-import re
 import subprocess
 import threading
 
@@ -352,23 +350,11 @@ def test_docks_load_anyway_if_the_engine_never_answers(qtbot, settings, monkeypa
     qtbot.waitUntil(lambda: made == [CHAT.url], timeout=2000)
 
 
-def descendants() -> list[str]:
-    """The ``--type`` of each process under this one (Chromium's zygotes, renderers…)."""
-    rows = subprocess.run(
-        ["ps", "-ww", "-e", "-o", "pid=,ppid=,args="], capture_output=True, text=True, check=True
-    ).stdout.splitlines()
-    procs = [[*r.split(None, 2), ""] for r in rows if r.strip()]
-    mine, out, grew = {str(os.getpid())}, [], True
-    while grew:
-        grew = False
-        for pid, ppid, args, *_ in procs:
-            if ppid in mine and pid not in mine:
-                mine.add(pid)
-                grew = True
-                m = re.search(r"--type=(\S+)", args)
-                if m:
-                    out.append(m.group(1))
-    return out
+def alive(pid: int) -> bool:
+    """Whether process ``pid`` is running (a zombie waiting to be reaped counts as gone)."""
+    out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+    stat = out.stdout.strip()
+    return bool(stat) and not stat.startswith("Z")
 
 
 def test_removing_the_last_dock_ends_its_renderer_and_frees_the_profile(qtbot, settings, probe):
@@ -378,16 +364,22 @@ def test_removing_the_last_dock_ends_its_renderer_and_frees_the_profile(qtbot, s
     w.show()
     qtbot.waitExposed(w)
     a = w.url_docks.add(DockSpec("url-probe001", probe, "Probe"))
-    b = w.url_docks.add(DockSpec("url-probe002", probe + "?b", "Probe B"))
+    b = w.url_docks.add(DockSpec("url-probe002", probe, "Probe B"))
     qtbot.waitUntil(lambda: a.loaded and b.loaded, timeout=2000)
-    qtbot.waitUntil(lambda: descendants().count("renderer") >= 1, timeout=20000)
+    for d in (a, b):
+        qtbot.waitUntil(lambda d=d: js(qtbot, d.view, "window.loadId || 0") != 0, timeout=20000)
+    # The renderers by PID: without Chromium's sandbox (CI) they needn't sit under this
+    # process in the process tree.
+    renderers = {d.view.page().renderProcessPid() for d in (a, b)}
+    assert renderers and 0 not in renderers
+    assert all(alive(p) for p in renderers)
     assert urldocks.has_web_profile()
 
     w.url_docks.remove(a.spec.id)
     assert urldocks.has_web_profile()  # B still has a page
     w.url_docks.remove(b.spec.id)
     assert not urldocks.has_web_profile()
-    qtbot.waitUntil(lambda: "renderer" not in descendants(), timeout=10000)
+    qtbot.waitUntil(lambda: not any(alive(p) for p in renderers), timeout=10000)
 
     # A dock added later gets a new profile and a working page.
     c = w.url_docks.add(DockSpec("url-probe003", probe, "Probe C"))
