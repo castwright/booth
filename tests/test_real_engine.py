@@ -316,3 +316,41 @@ def test_themes_list_check_install_and_keep_on_a_real_engine(
     assert themes.kept_id == "neon"
     assert "#ff00aa" in themes.kept_stylesheet()
     qapp.setStyleSheet("")
+
+
+def test_the_token_editor_saves_a_copy_on_a_real_engine(qtbot, owner, engine, settings, qapp):
+    import tomllib
+
+    from PySide6.QtGui import QColor
+
+    from castwright_desk.themes_ui import DeskThemes, ThemeDialog
+
+    e, _ = connected(qtbot, owner, engine.conn)
+    themes = DeskThemes(qapp, settings)
+    d = ThemeDialog(themes, e)
+    qtbot.addWidget(d)
+    qtbot.waitUntil(lambda: d.list.currentItem() is not None, timeout=5000)
+    d.edit(copy=True)
+    qtbot.waitUntil(lambda: d.editor is not None, timeout=5000)
+    ed = d.editor
+    # A copy has no author yet, and the engine wants one.
+    qtbot.waitUntil(lambda: "author" in ed.problems.text(), timeout=5000)
+    ed.author.setText("Tester")
+    ed.author.textEdited.emit("Tester")
+    # Every one of the engine's tokens is there to edit.
+    assert len(ed.fields) == 26 + 2 + 2 + 2
+    ed.fields[("colors", "accent")].set_color(QColor("#12ab34"))
+    ed.preview()
+    qtbot.waitUntil(lambda: ed.save.isEnabled() and not ed.problems.text(), timeout=5000)
+    ed.save_theme()
+    path = engine.tmp / "themes" / "dark-copy.cwtheme.toml"
+    qtbot.waitUntil(path.exists, timeout=5000)
+    assert tomllib.loads(path.read_text())["colors"]["accent"] == "#12ab34"
+    qtbot.waitUntil(
+        lambda: (
+            d.list.currentItem() is not None
+            and d.list.currentItem().data(Qt.ItemDataRole.UserRole)["id"] == "dark-copy"
+        ),
+        timeout=5000,
+    )
+    qapp.setStyleSheet("")
