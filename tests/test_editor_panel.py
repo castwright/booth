@@ -638,3 +638,23 @@ def test_without_an_engine_it_says_so(qtbot):
     qtbot.addWidget(panel)
     assert layer_names(panel) == ["Not connected"]
     assert not panel.undo_btn.isEnabled()
+
+
+def test_layers_and_transform_go_under_the_canvas_when_the_editor_is_tall_and_narrow(ed, qtbot):
+    # The left column of the default layout on the bench's small display (desk#24).
+    ed.resize(787, 675)
+    qtbot.waitUntil(lambda: ed.split.orientation() == Qt.Orientation.Vertical)
+    qtbot.wait(20)
+    assert ed.canvas.width() > 700
+    # Side by side under it.
+    assert ed.layers.mapTo(ed, ed.layers.rect().topLeft()).y() > ed.canvas.height()
+    assert ed.props_scroll.mapTo(ed, ed.props_scroll.rect().topLeft()).x() > ed.layers.width()
+    assert ed.props_scroll.height() > 150
+    # A wide editor (the big screen) has them beside the canvas again.
+    ed.resize(1600, 700)
+    qtbot.waitUntil(lambda: ed.split.orientation() == Qt.Orientation.Horizontal)
+    qtbot.wait(20)
+    assert ed.canvas.width() > 900
+    # One over the other, beside it.
+    assert ed.layers.mapTo(ed, ed.layers.rect().topLeft()).x() > ed.canvas.width()
+    assert ed.props_scroll.mapTo(ed, ed.props_scroll.rect().topLeft()).y() > ed.layers.height()

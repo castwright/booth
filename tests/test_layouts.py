@@ -207,29 +207,29 @@ def test_a_window_layout_round_trips(qtbot, settings):
     first = MainWindow(settings=settings)
     qtbot.addWidget(first)
     first.show()
-    # Move the mixer to the right and float the stats.
-    first.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, first.docks["mixer"])
+    # Move the mixer to the left and float the stats.
+    first.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, first.docks["mixer"])
     first.docks["stats"].setFloating(True)
     state = first.save_state()
 
     second = MainWindow(settings=settings)
     qtbot.addWidget(second)
     second.show()
-    assert second.dockWidgetArea(second.docks["mixer"]) == Qt.DockWidgetArea.LeftDockWidgetArea
-    second.restore_state(state)
     assert second.dockWidgetArea(second.docks["mixer"]) == Qt.DockWidgetArea.RightDockWidgetArea
+    second.restore_state(state)
+    assert second.dockWidgetArea(second.docks["mixer"]) == Qt.DockWidgetArea.LeftDockWidgetArea
     assert second.docks["stats"].isFloating()
 
 
 def test_a_bad_layout_shows_the_default(qtbot, settings):
     w = MainWindow(settings=settings)
     qtbot.addWidget(w)
-    w.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, w.docks["mixer"])
+    w.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, w.docks["mixer"])
     w.restore_state("not base64 at all ☃")
-    assert w.dockWidgetArea(w.docks["mixer"]) == Qt.DockWidgetArea.LeftDockWidgetArea
-    w.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, w.docks["mixer"])
+    assert w.dockWidgetArea(w.docks["mixer"]) == Qt.DockWidgetArea.RightDockWidgetArea
+    w.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, w.docks["mixer"])
     w.restore_state(None)
-    assert w.dockWidgetArea(w.docks["mixer"]) == Qt.DockWidgetArea.LeftDockWidgetArea
+    assert w.dockWidgetArea(w.docks["mixer"]) == Qt.DockWidgetArea.RightDockWidgetArea
 
 
 def test_the_default_layout_tabs_and_splits(qtbot, settings):
@@ -240,6 +240,27 @@ def test_the_default_layout_tabs_and_splits(qtbot, settings):
     assert d["editor"] in w.tabifiedDockWidgets(d["preview"])
     assert {d["sources"], d["stats"]} <= set(w.tabifiedDockWidgets(d["destinations"]))
     assert w.dockWidgetArea(d["scenes"]) == Qt.DockWidgetArea.RightDockWidgetArea
+
+
+def test_the_default_layout_gives_program_and_the_editor_the_whole_left_column(qtbot, settings):
+    # The bench's small display (desk#24): the editor needs the column's full height.
+    w = MainWindow(settings=settings)
+    qtbot.addWidget(w)
+    w.resize(1280, 800)
+    w.show()
+    w.default_layout()
+    qtbot.wait(50)
+    d = w.docks
+    left = [
+        k for k, dock in d.items() if w.dockWidgetArea(dock) == Qt.DockWidgetArea.LeftDockWidgetArea
+    ]
+    assert sorted(left) == ["editor", "preview"]
+    for k in ("scenes", "mixer", "destinations"):
+        assert w.dockWidgetArea(d[k]) == Qt.DockWidgetArea.RightDockWidgetArea
+    d["editor"].raise_()
+    qtbot.wait(50)
+    assert d["editor"].height() > d["scenes"].height() + d["mixer"].height()
+    assert d["editor"].width() > d["scenes"].width()
 
 
 def test_the_local_store_keeps_layouts_per_engine_and_profile(settings):
