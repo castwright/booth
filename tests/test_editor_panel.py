@@ -111,6 +111,36 @@ def test_it_reads_the_config_and_shows_the_scene_on_program(ed):
     assert not ed.undo_btn.isEnabled()
 
 
+def test_box_labels_sit_on_a_backing(ed):
+    from PySide6.QtWidgets import QGraphicsSimpleTextItem
+
+    assert sorted(ed.canvas._labels) == sorted(ed.canvas._boxes)
+    for back in ed.canvas._labels.values():
+        (label,) = back.childItems()
+        assert isinstance(label, QGraphicsSimpleTextItem)
+        assert label.text() in {"Camera", "Logo"}
+        # The backing covers the text and is close to opaque.
+        assert back.rect().contains(label.mapRectToParent(label.boundingRect()))
+        assert back.brush().color().alpha() >= 180
+        # The text stands out from its backing.
+        text, bg = label.brush().color(), back.brush().color()
+        assert abs(text.lightness() - bg.lightness()) > 100
+
+
+def test_the_selected_box_label_is_on_top_and_clicks_go_through_labels(ed):
+    labels = ed.canvas._labels
+    # Camera (index 0) is under Logo; selected, its label rises above Logo's.
+    assert labels[0].zValue() < labels[1].zValue()
+    ed.select(0)
+    labels = ed.canvas._labels
+    assert labels[0].zValue() > labels[1].zValue()
+    top_box = max(b.zValue() for b in ed.canvas._boxes.values())
+    assert all(lb.zValue() > top_box for lb in labels.values())
+    # A click on a label lands on the box beneath it.
+    centre = labels[1].mapToScene(labels[1].rect().center())
+    assert ed.canvas.hit(ed.canvas.mapFromScene(centre)) == ("box", 1)
+
+
 def test_selecting_a_sound_only_item_says_so(ed):
     ed.select(2)
     assert "sound only" in ed.info.text()
