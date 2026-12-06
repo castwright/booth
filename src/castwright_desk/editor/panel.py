@@ -34,6 +34,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QAbstractSpinBox,
+    QBoxLayout,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -441,8 +442,13 @@ class SceneEditor(QWidget):
         self.canvas.info.connect(lambda t: self.show_message(t, "info"))
         split.addWidget(self.canvas)
 
+        # Layers and Transform: beside the canvas, one over the other, when the editor is
+        # wide; under it, side by side, when it's tall and narrow (see _fit_split).
         side = QWidget()
-        sc = QVBoxLayout(side)
+        self._side = QBoxLayout(QBoxLayout.Direction.TopToBottom, side)
+        self._side.setContentsMargins(0, 0, 0, 0)
+        layers_box = QWidget()
+        sc = QVBoxLayout(layers_box)
         sc.setContentsMargins(0, 0, 0, 0)
         sc.addWidget(self._heading("Layers"))
         self.layers = LayerTree()
@@ -475,7 +481,12 @@ class SceneEditor(QWidget):
             )
         bar.addStretch(1)
         sc.addLayout(bar)
+        self._side.addWidget(layers_box, 1)
+        self._layers_box = layers_box
 
+        props_box = QWidget()
+        sc = QVBoxLayout(props_box)
+        sc.setContentsMargins(0, 0, 0, 0)
         sc.addWidget(self._heading("Transform"))
         self.props_scroll = QScrollArea()
         self.props_scroll.setWidgetResizable(True)
@@ -485,11 +496,15 @@ class SceneEditor(QWidget):
         self.props_col.setContentsMargins(0, 0, 4, 0)
         self._build_props()
         self.props_scroll.setWidget(self.props)
-        sc.addWidget(self.props_scroll, 2)
+        sc.addWidget(self.props_scroll, 1)
+        self._side.addWidget(props_box, 2)
+        self._props_box = props_box
         split.addWidget(side)
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 2)
         split.setSizes([640, 340])
+        split.setChildrenCollapsible(False)
+        self.split = split
         col.addWidget(split, 1)
 
         self.still = PreviewStill(self)
@@ -511,6 +526,42 @@ class SceneEditor(QWidget):
             self.history("edit.undo")
         else:
             super().keyPressEvent(event)
+
+    # ---- fitting the window ----
+
+    #: How wide Layers and Transform need to be beside the canvas, and how tall under it.
+    SIDE_WIDTH = 340
+    UNDER_HEIGHT = 240
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._fit_split()
+
+    def _fit_split(self) -> None:
+        """Puts Layers and Transform where the canvas's 16:9 picture comes out bigger:
+        beside it on a wide editor, under it on a tall, narrow one (a dock on a small
+        display, desk#24)."""
+        w, h = self.split.width(), self.split.height()
+        if w <= 0 or h <= 0:
+            return
+        lw = self._layers_box.minimumSizeHint().width()
+        pw = self._props_box.minimumSizeHint().width()
+        side_w = max(self.SIDE_WIDTH, lw, pw)
+        beside = min(w - side_w, h * 16 / 9)
+        under = min(w, (h - self.UNDER_HEIGHT) * 16 / 9)
+        fits_under = h - self.UNDER_HEIGHT >= 200 and w >= lw + pw
+        want = (
+            Qt.Orientation.Vertical if fits_under and under > beside else Qt.Orientation.Horizontal
+        )
+        if want == self.split.orientation():
+            return
+        self.split.setOrientation(want)
+        if want == Qt.Orientation.Vertical:
+            self._side.setDirection(QBoxLayout.Direction.LeftToRight)
+            self.split.setSizes([h - self.UNDER_HEIGHT, self.UNDER_HEIGHT])
+        else:
+            self._side.setDirection(QBoxLayout.Direction.TopToBottom)
+            self.split.setSizes([w - side_w, side_w])
 
     @staticmethod
     def _heading(text: str) -> QLabel:

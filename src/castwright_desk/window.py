@@ -165,8 +165,9 @@ class MainWindow(QMainWindow):
         return body
 
     def default_layout(self) -> None:
-        """Program and mixer down the left, scenes and health on the right: the OBS shape,
-        sized for the bench's small display. Matches the Tauri desk's default."""
+        """Program (with the scene editor in a tab behind it) gets the whole left column;
+        scenes, the mixer and health stack down the right. Sized for the bench's small
+        display (1280x800), where the editor needs the column's full height (desk#24)."""
         d = self.docks
         for dock in d.values():
             self.removeDockWidget(dock)
@@ -174,8 +175,8 @@ class MainWindow(QMainWindow):
             dock.setFloating(False)
         self.addDockWidget(Area.LeftDockWidgetArea, d["preview"])
         self.addDockWidget(Area.RightDockWidgetArea, d["scenes"])
-        self.splitDockWidget(d["preview"], d["mixer"], Qt.Orientation.Vertical)
-        self.splitDockWidget(d["scenes"], d["destinations"], Qt.Orientation.Vertical)
+        self.splitDockWidget(d["scenes"], d["mixer"], Qt.Orientation.Vertical)
+        self.splitDockWidget(d["mixer"], d["destinations"], Qt.Orientation.Vertical)
         self.tabifyDockWidget(d["preview"], d["editor"])
         self.tabifyDockWidget(d["destinations"], d["sources"])
         self.tabifyDockWidget(d["destinations"], d["stats"])
@@ -192,7 +193,9 @@ class MainWindow(QMainWindow):
             [d["preview"], d["scenes"]], [int(w * 0.62), int(w * 0.38)], Qt.Orientation.Horizontal
         )
         self.resizeDocks(
-            [d["preview"], d["mixer"]], [int(h * 0.6), int(h * 0.4)], Qt.Orientation.Vertical
+            [d["scenes"], d["mixer"], d["destinations"]],
+            [int(h * 0.28), int(h * 0.36), int(h * 0.36)],
+            Qt.Orientation.Vertical,
         )
 
     # The Dock side of LayoutSync.
