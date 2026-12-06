@@ -62,6 +62,8 @@ def empty_state() -> dict[str, Any]:
         "stream_type_layout": None,
         # Stream events (Phase 2d): this stream's events, oldest first, and its totals.
         "stream": empty_stream(),
+        # Those counts by key (`viewers.twitch`: 123), from `data.watch`.
+        "counts": {},
     }
 
 
@@ -73,6 +75,9 @@ def empty_stream() -> dict[str, Any]:
 
 #: The most events a reconnect asks for to fill its gap (the engine's own cap).
 GAP_LIMIT = 1000
+#: The data-channel counts the desk follows: live viewers, subscribers and followers per
+#: platform, as the engine's Twitch and YouTube clients set them.
+COUNT_KEYS = ("viewers.*", "subs.*", "followers.*")
 
 
 class _Pending:
@@ -87,8 +92,9 @@ class Engine(QObject):
 
     ``changed`` says what changed, so panels only redraw what they show: ``phase``, ``all``,
     ``program``, ``live``, ``preflight``, ``audio``, ``meters``, ``status``, ``profile``,
-    ``layout``, ``edited``, ``themes``, ``stream`` (stream events or their ticks) or
-    ``totals`` (the stream's totals and leaderboards).
+    ``layout``, ``edited``, ``themes``, ``stream`` (stream events or their ticks),
+    ``totals`` (the stream's totals and leaderboards) or ``counts`` (viewers, subscribers and
+    followers).
     """
 
     changed = Signal(str)
@@ -350,6 +356,8 @@ class Engine(QObject):
             st = d.get("stream_type")
             s["stream_type_layout"] = st.get("layout") if isinstance(st, dict) else None
             self._take_stream_hello(d.get("stream_events"))
+            # This connection hears about the counts from now on; the reply has them as now.
+            self.call("data.watch", {"keys": list(COUNT_KEYS)}, ok=self._take_counts)
             self.changed.emit("all")
         elif event == "program.scene":
             if s["program"] is not None:
@@ -402,6 +410,11 @@ class Engine(QObject):
                     ev["ack"] = bool(d.get("ack"))
                     self.changed.emit("stream")
                     break
+        elif event == "data.changed":
+            key = d.get("key")
+            if isinstance(key, str) and key.split(".")[0] + ".*" in COUNT_KEYS:
+                s["counts"][key] = d.get("value")
+                self.changed.emit("counts")
         elif event == "stream.totals":
             if self._take_totals(d):
                 # Whatever of the new stream came before this, in case it came first.
@@ -410,6 +423,13 @@ class Engine(QObject):
             self.changed.emit("totals")
 
     # ---- stream events ----
+
+    def _take_counts(self, result: Any) -> None:
+        values = result.get("values") if isinstance(result, dict) else None
+        if not isinstance(values, dict):
+            return
+        self.state["counts"] = {k: v.get("value") for k, v in values.items() if isinstance(v, dict)}
+        self.changed.emit("counts")
 
     def _add_stream_events(self, events: Any) -> bool:
         """Adds the events the list doesn't have yet, keeping it in id order, and updates the
