@@ -447,6 +447,7 @@ def test_add_an_audio_source_from_the_engines_devices(ed, qtbot):
         "Output: LG TV (default)",
     ]
     assert d.values() == {"node": "@DEFAULT_MONITOR@"}  # System audio by default
+    assert pick.lineEdit().cursorPosition() == 0  # read from the start
     pick.setCurrentIndex(pick.findData("alsa_input.dji"))
     d._create()
     assert d.choice == ("new", ("pipewire-audio", "DJI Mic", {"node": "alsa_input.dji"}))
@@ -460,6 +461,17 @@ def test_add_an_audio_source_from_the_engines_devices(ed, qtbot):
         "node": "alsa_input.dji",
     }
     assert op["ops"][1]["item"] == {"source": "dji-mic"}  # sound only: no box
+
+
+def test_the_picker_says_which_devices_already_have_a_source(ed, qtbot):
+    ed.cfg["sources"][2]["node"] = "alsa_input.dji"  # the stand-in's mic
+    d = open_add(ed, qtbot)
+    pick = d.inputs["node"]
+    qtbot.waitUntil(lambda: pick.findData("alsa_input.dji") >= 0)
+    assert pick.itemText(pick.findData("alsa_input.dji")) == (
+        "Input: DJI Mic (default) · already the source Mic"
+    )
+    assert "already" not in pick.itemText(pick.findData("alsa_input.tuner"))
 
 
 def test_system_audio_and_a_typed_node_work_without_the_device_list(ed, qtbot):

@@ -210,6 +210,13 @@ class AddDialog(QDialog):
         self._load_devices = load_devices
         self.devices: list[dict[str, Any]] = []
         self._devices_asked = False
+        #: Which source already captures each node, so the picker can say so.
+        self.used_by = {
+            s["node"]: s.get("name") or s["id"]
+            for s in cfg.get("sources", [])
+            if s.get("kind") == "pipewire-audio" and s.get("node")
+        }
+        self.setMinimumWidth(560)
         self.choice: tuple[str, Any] | None = None
         col = QVBoxLayout(self)
 
@@ -271,6 +278,10 @@ class AddDialog(QDialog):
             elif f.type == "audio-device":
                 w = QComboBox()
                 w.setEditable(True)
+                w.setSizeAdjustPolicy(
+                    QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+                )
+                w.setMinimumContentsLength(40)
                 w.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
                 w.lineEdit().setPlaceholderText("Pick a device, or type a PipeWire node name")
                 self._fill_devices(w)
@@ -308,12 +319,17 @@ class AddDialog(QDialog):
             if last_kind is not None and d.get("kind") != last_kind:
                 w.insertSeparator(w.count())
             last_kind = d.get("kind")
-            w.addItem(ops.device_label(d), d["node"])
+            label = ops.device_label(d)
+            if d["node"] in self.used_by:
+                label += f" · already the source {self.used_by[d['node']]}"
+            w.addItem(label, d["node"])
         i = w.findData(keep)
         if i >= 0:
             w.setCurrentIndex(i)
         else:
             w.setEditText(keep)
+        # Show a long label from its start, not its end.
+        w.lineEdit().setCursorPosition(0)
 
     @staticmethod
     def _combo_value(w: QComboBox) -> str:
