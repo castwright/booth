@@ -60,7 +60,19 @@ def empty_state() -> dict[str, Any]:
         "layout_changed": None,
         # The active stream type's layout key: shown instead of the profile's while set.
         "stream_type_layout": None,
+        # Stream events (Phase 2d): this stream's events, oldest first, and its totals.
+        "stream": empty_stream(),
     }
+
+
+def empty_stream() -> dict[str, Any]:
+    """What the engine says about this stream's events: ``events`` oldest first, the
+    ``session`` they belong to (None off air), its ``totals`` and both leaderboards."""
+    return {"session": None, "totals": None, "leaderboard": [], "all_time": [], "events": []}
+
+
+#: The most events a reconnect asks for to fill its gap (the engine's own cap).
+GAP_LIMIT = 1000
 
 
 class _Pending:
@@ -75,7 +87,8 @@ class Engine(QObject):
 
     ``changed`` says what changed, so panels only redraw what they show: ``phase``, ``all``,
     ``program``, ``live``, ``preflight``, ``audio``, ``meters``, ``status``, ``profile``,
-    ``layout``, ``edited`` or ``themes``.
+    ``layout``, ``edited``, ``themes``, ``stream`` (stream events or their ticks) or
+    ``totals`` (the stream's totals and leaderboards).
     """
 
     changed = Signal(str)
@@ -336,6 +349,7 @@ class Engine(QObject):
             self._take_profiles(d.get("profiles"))
             st = d.get("stream_type")
             s["stream_type_layout"] = st.get("layout") if isinstance(st, dict) else None
+            self._take_stream_hello(d.get("stream_events"))
             self.changed.emit("all")
         elif event == "program.scene":
             if s["program"] is not None:
@@ -379,6 +393,110 @@ class Engine(QObject):
             self.call("catalog.get", ok=self._take_catalog)
             # An edit can add or remove an audio source, and with it a mixer strip.
             self.call("audio.get", ok=self._take_audio)
+        elif event == "stream.event":
+            if self._add_stream_events([d]):
+                self.changed.emit("stream")
+        elif event == "stream.ack":
+            for ev in s["stream"]["events"]:
+                if ev.get("id") == d.get("id"):
+                    ev["ack"] = bool(d.get("ack"))
+                    self.changed.emit("stream")
+                    break
+        elif event == "stream.totals":
+            if self._take_totals(d):
+                # Whatever of the new stream came before this, in case it came first.
+                self._fetch_events({})
+                self.changed.emit("stream")
+            self.changed.emit("totals")
+
+    # ---- stream events ----
+
+    def _add_stream_events(self, events: Any) -> bool:
+        """Adds the events the list doesn't have yet, keeping it in id order, and updates the
+        ones it has (a tick may have changed). True if anything was taken."""
+        if not isinstance(events, list):
+            return False
+        mine = self.state["stream"]["events"]
+        by_id = {e.get("id"): e for e in mine}
+        took = added = False
+        for e in events:
+            if not isinstance(e, dict) or not isinstance(e.get("id"), int):
+                continue
+            took = True
+            have = by_id.get(e["id"])
+            if have is not None:
+                have.update(e)
+            else:
+                by_id[e["id"]] = e
+                mine.append(e)
+                added = True
+        if added:
+            mine.sort(key=lambda e: e["id"])
+        return took
+
+    def _take_totals(self, d: dict[str, Any]) -> bool:
+        """The totals and leaderboards. True when a new stream started: its hit list starts
+        empty. One that ends keeps its list, so there's still time to thank people."""
+        st = self.state["stream"]
+        session = d.get("session")
+        new = session is not None and session != st["session"]
+        if new:
+            st["events"] = []
+        st["session"] = session
+        st["totals"] = d.get("totals")
+        st["leaderboard"] = d.get("leaderboard") or []
+        st["all_time"] = d.get("all_time") or []
+        return new
+
+    def _take_stream_hello(self, snap: Any) -> None:
+        """``hello``'s stream events. On a reconnect to the same stream the list keeps what
+        it has, and ``stream-events.get {since}`` fills the gap the hello's last 50 may not
+        cover."""
+        if not isinstance(snap, dict):
+            self.state["stream"] = empty_stream()
+            return
+        st = self.state["stream"]
+        same = snap.get("session") == st["session"]
+        last = max((e["id"] for e in st["events"]), default=None)
+        if not same:
+            st["events"] = []
+        self._take_totals(snap)
+        self._add_stream_events(snap.get("events"))
+        if same and last is not None and snap.get("session") is not None:
+            self._fetch_events({"since": last})
+
+    def _fetch_events(self, params: dict[str, Any]) -> None:
+        session = self.state["stream"]["session"]
+
+        def ok(result: Any) -> None:
+            st = self.state["stream"]
+            if not isinstance(result, dict) or session != result.get("session"):
+                return
+            if session == st["session"] and self._add_stream_events(result.get("events")):
+                self.changed.emit("stream")
+
+        self.call("stream-events.get", {**params, "limit": GAP_LIMIT}, ok=ok)
+
+    def ack_stream_event(self, event_id: int, ack: bool, err: Err | None = None) -> None:
+        """Ticks an event off the hit list (or back on), here at once and then everywhere
+        through the engine. A test event off air isn't kept by the engine, so its tick stays
+        here only; any other refusal puts the tick back."""
+        ev = next((e for e in self.state["stream"]["events"] if e.get("id") == event_id), None)
+        if ev is None:
+            return
+        before = bool(ev.get("ack"))
+        ev["ack"] = ack
+        self.changed.emit("stream")
+
+        def failed(why: str) -> None:
+            if ev.get("test") and self.state["stream"]["session"] is None:
+                return
+            ev["ack"] = before
+            self.changed.emit("stream")
+            if err:
+                err(why)
+
+        self.call("stream-events.ack", {"id": event_id, "ack": ack}, err=failed)
 
     def _take_audio(self, audio: Any) -> None:
         if isinstance(audio, dict) and isinstance(audio.get("strips"), list):
