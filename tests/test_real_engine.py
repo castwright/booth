@@ -87,6 +87,7 @@ class RealEngine:
         (tmp / "token").write_text(self.token)
         (tmp / "config.toml").write_text(CONFIG)
         (tmp / "layouts").mkdir()
+        (tmp / "themes").mkdir()
         fixed = os.environ.get("CASTWRIGHT_TEST_PORTS", "")
         if fixed:
             self.port, self.obs_port = (int(p) for p in fixed.split(","))
@@ -103,6 +104,7 @@ class RealEngine:
             CASTWRIGHT_OBS_BIND=f"127.0.0.1:{self.obs_port}",
             CASTWRIGHT_API_TOKEN_FILE=str(self.tmp / "token"),
             CASTWRIGHT_LAYOUTS_DIR=str(self.tmp / "layouts"),
+            CASTWRIGHT_THEMES_DIR=str(self.tmp / "themes"),
         )
         for k in ("CASTWRIGHT_VA_JPEG", "CASTWRIGHT_VA_DMABUF", "CASTWRIGHT_API_TOKEN"):
             env.pop(k, None)
@@ -277,3 +279,40 @@ def test_the_panels_read_switch_and_come_back(qtbot, settings, engine):
     # A fresh engine starts on the profile's scene again, and the panels show it.
     qtbot.waitUntil(lambda: scenes.buttons["blue"].text() == "PGM\nBlue", timeout=10_000)
     qtbot.waitUntil(lambda: len(sources.rows) == 2, timeout=10_000)
+
+
+def test_themes_list_check_install_and_keep_on_a_real_engine(
+    qtbot, owner, engine, settings, qapp, monkeypatch
+):
+    from castwright_desk.themes_ui import DeskThemes, ThemeDialog
+
+    e, _ = connected(qtbot, owner, engine.conn)
+    themes = DeskThemes(qapp, settings)
+    d = ThemeDialog(themes, e)
+    qtbot.addWidget(d)
+    qtbot.waitUntil(lambda: d.list.count() >= 2, timeout=5000)
+
+    refused = []
+    monkeypatch.setattr(d, "refuse", refused.append)
+    d.bring_in("bad", 'name = "Bad"\n')
+    qtbot.waitUntil(lambda: bool(refused), timeout=5000)
+
+    monkeypatch.setattr(d, "confirm", lambda q: True)
+    text = (
+        'name = "Neon"\nauthor = "Test"\nversion = "1.0.0"\nlicense = "CC0-1.0"\n'
+        'base = "dark"\n\n[colors]\naccent = "#ff00aa"\n'
+    )
+    d.bring_in("neon", text)
+    qtbot.waitUntil(lambda: (engine.tmp / "themes" / "neon.cwtheme.toml").exists(), timeout=5000)
+    qtbot.waitUntil(
+        lambda: (
+            d.list.currentItem() is not None
+            and d.list.currentItem().data(Qt.ItemDataRole.UserRole)["id"] == "neon"
+        ),
+        timeout=5000,
+    )
+    qtbot.waitUntil(lambda: d._choice is not None and d._choice[0] == "neon", timeout=5000)
+    d.accept()
+    assert themes.kept_id == "neon"
+    assert "#ff00aa" in themes.kept_stylesheet()
+    qapp.setStyleSheet("")
