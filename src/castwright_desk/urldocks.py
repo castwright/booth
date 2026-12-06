@@ -8,6 +8,12 @@ reload.
 A Chromium page costs more than the Tauri desk's WebKit one, so a dock loads its page only
 while it's showing, and drops it after it has been hidden for :attr:`UrlDock.unload_after_ms`.
 A dock in a tab behind another one, or closed from the Docks menu, holds no page after that.
+Once no dock holds a page, the shared web profile goes too.
+
+Chromium can't be shut down and started again inside one process: once a page has loaded,
+its zygotes (and, on Linux, its GPU thread in the desk) stay until the desk quits. So docks
+wait for the engine's layout before loading anything, and a dock that the engine's layout
+drops never starts Chromium at all.
 
 Mirrors the Tauri desk's ``urldock.ts`` and ``docks.ts``.
 """
@@ -152,6 +158,8 @@ def decode_state(state: str | None) -> tuple[str | None, list[DockSpec]]:
 # ---- the web view ----
 
 _profile = None
+#: Pages made on :func:`web_profile` and not yet freed.
+_live_pages = 0
 
 
 def web_profile():
@@ -164,13 +172,36 @@ def web_profile():
     return _profile
 
 
+def has_web_profile() -> bool:
+    return _profile is not None
+
+
+def _page_gone(*_args) -> None:
+    global _live_pages
+    _live_pages = max(0, _live_pages - 1)
+
+
+def release_web_profile() -> bool:
+    """Frees the shared profile once no page uses it. Its cookies stay on disk, so the next
+    page signs in as before. Returns whether it went."""
+    global _profile
+    if _profile is None or _live_pages:
+        return False
+    profile, _profile = _profile, None
+    Shiboken.delete(profile)
+    return True
+
+
 def web_view(parent: QWidget, url: str) -> QWidget:
     """A QtWebEngine view showing ``url``. Imported here so Chromium loads only when used."""
     from PySide6.QtWebEngineCore import QWebEnginePage
     from PySide6.QtWebEngineWidgets import QWebEngineView
 
+    global _live_pages
     view = QWebEngineView(parent)
     page = QWebEnginePage(web_profile(), view)
+    _live_pages += 1
+    page.destroyed.connect(_page_gone)
     page.setBackgroundColor(parent.palette().window().color())
     # A link that wants a window of its own opens in the system browser.
     page.newWindowRequested.connect(lambda req: QDesktopServices.openUrl(req.requestedUrl()))
@@ -211,6 +242,9 @@ class UrlDock(QDockWidget):
         self.showing = False
         #: How many times the page has been loaded into a new view.
         self.loads = 0
+        #: Whether the dock may load its page now. :class:`UrlDocks` holds loads back until
+        #: the engine's layout has been shown.
+        self.can_load: Callable[[], bool] = lambda: True
 
         body = QWidget()
         col = QVBoxLayout(body)
@@ -278,7 +312,7 @@ class UrlDock(QDockWidget):
                 self._unload_timer.start(self.unload_after_ms)
 
     def _maybe_load(self) -> None:
-        if self.showing:
+        if self.showing and self.can_load():
             self.load()
 
     def _maybe_unload(self) -> None:
@@ -311,6 +345,8 @@ class UrlDock(QDockWidget):
         # quitting.
         view.setParent(None)
         Shiboken.delete(view)
+        # The last page gone: the profile too.
+        release_web_profile()
 
     def set_spec(self, spec: DockSpec) -> None:
         """Takes a new title or URL from a layout; a new URL loads it."""
@@ -399,6 +435,8 @@ class UrlDocks(QObject):
         self._anchor: QAction | None = None
         #: Called on each new dock, for the window to follow its moves.
         self.on_new_dock: Callable[[UrlDock], None] | None = None
+        #: While held, docks don't load their pages (see :meth:`hold`).
+        self.held = False
 
     def specs(self) -> list[DockSpec]:
         return [d.spec for d in self.docks.values()]
@@ -438,8 +476,23 @@ class UrlDocks(QObject):
             Qt.DockWidgetArea.RightDockWidgetArea, dock, Qt.Orientation.Horizontal
         )
 
+    def hold(self) -> None:
+        """No dock loads its page until :meth:`release`. For startup: the layout this desk
+        kept locally shows first, and the engine's may drop its docks, so loading one would
+        start Chromium for nothing."""
+        self.held = True
+
+    def release(self) -> None:
+        """Lets docks load again, and loads the ones showing."""
+        if not self.held:
+            return
+        self.held = False
+        for d in self.docks.values():
+            d._maybe_load()
+
     def _make(self, spec: DockSpec) -> UrlDock:
         d = UrlDock(spec, self._window, self._view_factory)
+        d.can_load = lambda: not self.held
         d.remove_requested.connect(self.remove)
         self.docks[spec.id] = d
         if self._menu is not None and self._anchor is not None:
@@ -486,3 +539,4 @@ class UrlDocks(QObject):
     def unload_all(self) -> None:
         for d in self.docks.values():
             d.unload()
+        release_web_profile()

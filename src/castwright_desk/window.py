@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import QByteArray, QEvent, QObject, QSettings, Qt
+from PySide6.QtCore import QByteArray, QEvent, QObject, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QCloseEvent
 from PySide6.QtWidgets import (
     QDockWidget,
@@ -34,6 +34,10 @@ from .topbar import TopBar
 from .urldocks import UrlDocks, decode_state, encode_state
 
 Area = Qt.DockWidgetArea
+
+#: How long URL docks wait for the engine's layout before loading anyway (an engine that
+#: never answers shouldn't keep a chat dock blank).
+DOCK_HOLD_MS = 10_000
 
 
 @dataclass(frozen=True)
@@ -105,6 +109,9 @@ class MainWindow(QMainWindow):
         self.url_docks = UrlDocks(self)
         self.url_docks.on_new_dock = self._follow_dock
         self.url_docks.changed.connect(self._layout_changed)
+        self._dock_hold = QTimer(self)
+        self._dock_hold.setSingleShot(True)
+        self._dock_hold.timeout.connect(self._release_docks)
 
         self.topbar = TopBar()
         self.topbar.connection_wanted.connect(self._connection_wanted)
@@ -278,15 +285,32 @@ class MainWindow(QMainWindow):
             self.sync.deleteLater()
         e = Engine(conn, parent=self)
         self.engine = e
-        self.sync = LayoutSync(self, e, self.local, conn.url, parent=self)
+        sync = self.sync = LayoutSync(self, e, self.local, conn.url, parent=self)
         e.changed.connect(self._engine_changed)
         self.topbar.set_engine(e)
         self.preview.set_engine(e)
         self.editor.set_engine(e)
         for panel in self.panels.values():
             panel.set_engine(e)
-        self.sync.show_local()
+        self.use_layouts(sync)
         e.start()
+
+    def use_layouts(self, sync: LayoutSync) -> None:
+        """Keeps layouts with ``sync`` from now on, starting with this desk's local copy.
+        Its URL docks wait for the engine's layout before loading (desk#31)."""
+        self.sync = sync
+        sync.settled.connect(self._layout_settled)
+        self.url_docks.hold()
+        self._dock_hold.start(DOCK_HOLD_MS)
+        sync.show_local()
+
+    def _layout_settled(self) -> None:
+        if self.sender() is self.sync and self.sync is not None and self.sync.answered:
+            self._release_docks()
+
+    def _release_docks(self) -> None:
+        self._dock_hold.stop()
+        self.url_docks.release()
 
     def _engine_changed(self, change: str) -> None:
         e, s = self.engine, self.sync
