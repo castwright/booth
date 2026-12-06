@@ -1,0 +1,23 @@
+Castwright desk — third-party notices
+
+Castwright desk is licensed under the GNU Affero General Public License v3.0
+or later (see LICENSE). It is built on, and its packaged builds include, the
+following third-party components. Each remains under its own license.
+
+-------------------------------------------------------------------------------
+
+PySide6 (Qt for Python) and Qt
+  https://www.qt.io/qt-for-python
+  License: GNU Lesser General Public License v3.0 (LGPLv3)
+
+  PySide6, shiboken6 and the Qt libraries they ship are used as dynamically
+  linked shared libraries. Castwright desk does not modify them, and you may
+  replace them with your own build of a compatible version. Source code is
+  available from the Qt Project (https://download.qt.io/official_releases/)
+  and as the PySide6 source distribution on PyPI
+  (https://pypi.org/project/PySide6/).
+  The LGPLv3 text: https://www.gnu.org/licenses/lgpl-3.0.html
+
+keyring
+  https://github.com/jaraco/keyring
+  License: MIT
