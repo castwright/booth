@@ -1,4 +1,5 @@
-"""The built-in panels: scenes, mixer, sources, destinations, stats and the hit list.
+"""The built-in panels: scenes, mixer, sources, destinations, stats, the hit list and the
+stream totals.
 
 Each is a :class:`~.base.PanelWidget` that follows one engine and redraws when the part of
 its state it shows changes. The window asks :func:`make_panel` for a dock's body by panel id;
@@ -17,6 +18,7 @@ from .hitlist import HitListPanel
 from .mixer import MixerPanel
 from .scenes import ScenesPanel
 from .stats import StatsPanel
+from .totals import TotalsPanel
 
 #: Panel id → how to make its body, given the desk's settings.
 FACTORIES: dict[str, Callable[[QSettings], PanelWidget]] = {
@@ -26,6 +28,7 @@ FACTORIES: dict[str, Callable[[QSettings], PanelWidget]] = {
     "destinations": lambda _settings: HealthPanel("destinations"),
     "stats": lambda _settings: StatsPanel(),
     "hitlist": lambda settings: HitListPanel(settings),
+    "totals": lambda settings: TotalsPanel(settings),
 }
 
 
@@ -43,5 +46,6 @@ __all__ = [
     "PanelWidget",
     "ScenesPanel",
     "StatsPanel",
+    "TotalsPanel",
     "make_panel",
 ]
