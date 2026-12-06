@@ -106,6 +106,11 @@ system_runtime_requires = [
     "libgbm1",
     "libdrm2",
     "libasound2t64",
+    # Qt Multimedia, for the program preview's VideoOutput (desk#3). It links libva and
+    # PulseAudio even though the preview decodes nothing and plays no sound.
+    "libva2",
+    "libva-drm2",
+    "libpulse0",
 ]
 
 [tool.ruff]
