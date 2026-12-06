@@ -243,3 +243,33 @@ def test_it_survives_an_engine_restart(qtbot, owner, engine):
     engine.start()
     qtbot.waitUntil(lambda: e.phase == OPEN and "all" in changes, timeout=20_000)
     assert e.state["profile"] == "show"
+
+
+def test_the_panels_read_switch_and_come_back(qtbot, settings, engine):
+    w = MainWindow(settings=settings)
+    qtbot.addWidget(w)
+    w.show()
+    w.start(engine.conn)
+    scenes, sources, stats = w.panels["scenes"], w.panels["sources"], w.panels["stats"]
+    qtbot.waitUntil(lambda: list(scenes.buttons) == ["blue", "red"], timeout=10_000)
+    assert scenes.buttons["blue"].text() == "PGM\nBlue"
+    qtbot.waitUntil(
+        lambda: [r.name.text() for r in sources.rows] == ["Blue card", "Red card"], timeout=10_000
+    )
+    qtbot.waitUntil(lambda: stats.values["Program"].text().endswith("fps"), timeout=10_000)
+    # Colour cards only: nothing to mix, nowhere to send it.
+    assert w.panels["mixer"].empty.isVisibleTo(w.panels["mixer"])
+    assert w.panels["destinations"].empty.isVisibleTo(w.panels["destinations"])
+
+    scenes.set_transition("fade")
+    scenes.buttons["red"].click()
+    qtbot.waitUntil(lambda: scenes.buttons["red"].text() == "PGM\nRed", timeout=5000)
+    assert engine.http("GET", "/program")["scene"] == "red"
+
+    engine.stop()
+    qtbot.waitUntil(lambda: w.engine.phase == RECONNECTING, timeout=10_000)
+    engine.start()
+    qtbot.waitUntil(lambda: w.engine.phase == OPEN, timeout=20_000)
+    # A fresh engine starts on the profile's scene again, and the panels show it.
+    qtbot.waitUntil(lambda: scenes.buttons["blue"].text() == "PGM\nBlue", timeout=10_000)
+    qtbot.waitUntil(lambda: len(sources.rows) == 2, timeout=10_000)
