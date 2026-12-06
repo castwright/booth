@@ -12,9 +12,11 @@ from . import __version__
 from .connection import ConnectionStore, SavedConnectionError, tauri_config_dirs
 from .window import MainWindow
 
-#: The window class (X11) and app id (Wayland). Window rules match on it, such as
-#: the bench's KWin rule that keeps Castwright windows on the small display.
-APP_ID = "castwright-desk"
+#: The window class (X11) and app id (Wayland): the name of the desktop file the .deb
+#: installs (Briefcase's bundle id plus the app name), so the window gets its icon. Window
+#: rules match on it too, such as the bench's KWin rule that keeps Castwright windows on the
+#: small display (it matches any class containing "castwright").
+APP_ID = "com.castwright.castwright-desk"
 
 
 def make_app(argv: list[str]) -> QApplication:

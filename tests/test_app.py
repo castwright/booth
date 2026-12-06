@@ -16,3 +16,14 @@ def test_the_main_window_opens_disconnected(qtbot, settings):
     assert window.windowTitle() == "Castwright"
     assert window.topbar.conn.text() == "not set up"
     assert not window.topbar.hold.isEnabled()
+
+
+def test_the_app_id_is_the_desktop_file_the_deb_installs():
+    import tomllib
+    from pathlib import Path
+
+    meta = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())
+    briefcase = meta["tool"]["briefcase"]
+    assert f"{briefcase['bundle']}.{next(iter(briefcase['app']))}" == APP_ID
+    # The bench's KWin rule matches window classes containing "castwright".
+    assert "castwright" in APP_ID
