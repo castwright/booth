@@ -4,13 +4,28 @@ on:
   push:
     branches: [main]
   pull_request:
+    # `labeled` so adding `full-ci` re-runs with the macOS build.
+    types: [opened, synchronize, reopened, labeled]
+  # A full run by hand, every platform.
   workflow_dispatch:
+  # A release builds its installers with exactly these jobs, at its tag
+  # (release-assets.yml). Empty ref = the event's own commit.
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: false
+        default: ""
+      full:
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ inputs.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -23,6 +38,8 @@ jobs:
       QT_QPA_PLATFORM: offscreen
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
 
       - name: Install uv
         run: |
@@ -46,3 +63,151 @@ jobs:
 
       - name: Pytest
         run: uv run pytest
+
+  # The bench installs what CI builds. Built inside ubuntu:26.04, not on the
+  # runner: Briefcase links the package against the build host's Python, and
+  # the bench runs 3.14.
+  deb:
+    name: .deb
+    runs-on: ubuntu-26.04
+    container: ubuntu:26.04
+    steps:
+      - name: Install build tooling
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl dpkg-dev git \
+            python3 python3-dev python3-pip python3-venv
+
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Install uv
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # Briefcase checks the package's own runtime libraries are on the build
+      # host. Read the list from pyproject so the two can't drift.
+      - name: Install the package's runtime libraries
+        run: |
+          deps=$(python3 -c "import tomllib;print(' '.join(tomllib.load(open('pyproject.toml','rb'))['tool']['briefcase']['app']['castwright-desk']['linux']['system']['debian']['system_runtime_requires']))")
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $deps
+
+      # No --target: inside the target container Briefcase builds in place.
+      - name: Build the .deb
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          uvx briefcase create  linux system --no-input
+          uvx briefcase build   linux system --no-input
+          uvx briefcase package linux system --adhoc-sign --no-input
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: castwright-desk-deb
+          path: dist/*.deb
+          if-no-files-found: error
+
+  # Install it the way the bench does, in a clean container: apt resolves
+  # every dependency and the app starts.
+  deb-verify:
+    name: .deb installs and starts
+    needs: deb
+    runs-on: ubuntu-26.04
+    container: ubuntu:26.04
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: castwright-desk-deb
+          path: dist
+
+      - name: apt install the package
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y ./dist/*.deb
+
+      - name: It installed what an operator needs
+        run: |
+          dpkg -s castwright-desk | grep -E "^Status|^Version"
+          test -x /usr/bin/castwright-desk
+          ls /usr/share/applications/ | grep -i castwright
+          find /usr/share/icons -name '*castwright*' | grep -q . || { echo "no icon installed"; exit 1; }
+
+      - name: Qt WebEngine has every library it links
+        run: |
+          # URL docks load it on demand, so a missing library wouldn't show
+          # in the startup check below.
+          missing=0
+          for f in $(find / -xdev \( -name 'libQt6WebEngineCore.so*' -o -name QtWebEngineProcess \) -path '*castwright*' -type f 2>/dev/null); do
+            echo "== $f"
+            if ldd "$f" | grep "not found"; then missing=1; fi
+          done
+          exit $missing
+
+      - name: It starts (headless)
+        run: |
+          # Still running when the timeout fires (124) is the pass.
+          timeout 30 castwright-desk > run.log 2>&1 || code=$?
+          if [ "${code:-0}" != "124" ]; then
+            echo "castwright-desk exited with ${code:-0}; expected it to still be running"
+            cat run.log
+            exit 1
+          fi
+
+  # Ad-hoc signed until the castwright org has a Developer ID: a Mac opens it
+  # with right-click, Open. macOS runners cost 10x Linux minutes, so this runs
+  # for releases, by hand, or on a PR labelled full-ci.
+  macos-app:
+    name: macOS app
+    if: inputs.full || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    runs-on: macos-latest
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install Briefcase
+        run: python -m pip install briefcase
+
+      - name: Build the app
+        run: |
+          briefcase create macOS app --no-input
+          briefcase build  macOS app --no-input
+
+      - name: LICENSE and NOTICES are in the bundle
+        run: |
+          res=$(find build -path '*Contents/Resources/app' -type d | head -1)
+          for f in LICENSE NOTICES; do
+            test -s "$res/$f" || { echo "$f missing from $res"; ls -la "$res"; exit 1; }
+            cmp "$f" "$res/$f"
+          done
+
+      - name: It starts (headless)
+        run: |
+          app=build/castwright-desk/macos/app/Castwright.app/Contents/MacOS/Castwright
+          test -x "$app" || { echo "no $app"; find build -path '*Contents/MacOS/*' -maxdepth 6; exit 1; }
+          "$app" > run.log 2>&1 &
+          pid=$!
+          for _ in $(seq 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+          if ! kill -0 "$pid" 2>/dev/null; then
+            wait "$pid" || true; echo "exited; expected it to still be running"; cat run.log; exit 1
+          fi
+          kill "$pid"
+
+      - name: Package the .dmg
+        run: briefcase package macOS app --adhoc-sign --no-input
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: castwright-desk-macos
+          path: dist/*.dmg
+          if-no-files-found: error
