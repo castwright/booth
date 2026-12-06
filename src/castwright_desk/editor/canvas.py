@@ -56,6 +56,8 @@ HANDLE_PX = 9
 #: Room around the canvas inside the view, in screen pixels.
 MARGIN_PX = 12
 
+LABEL_Z = 5e4  # box labels: above the boxes (z = index), under the handles (1e5)
+LABEL_PAD_X, LABEL_PAD_Y = 4, 1  # screen pixels between a box label and its backing's edge
 ROLE = 0  # QGraphicsItem.data key: ("box", index) or ("handle", name)
 
 CURSORS = {
@@ -129,6 +131,7 @@ class EditorCanvas(QGraphicsView):
         self._nudge_timer.setSingleShot(True)
         self._nudge_timer.timeout.connect(self.flush_nudge)
         self._boxes: dict[int, QGraphicsRectItem] = {}
+        self._labels: dict[int, QGraphicsRectItem] = {}
         self._handles: list[QGraphicsRectItem] = []
         self._frame = QGraphicsRectItem()
         self._frame.setZValue(-3)
@@ -191,12 +194,15 @@ class EditorCanvas(QGraphicsView):
         hl = pal.color(QPalette.ColorRole.Highlight)
         fg = pal.color(QPalette.ColorRole.WindowText)
         base = pal.color(QPalette.ColorRole.Base)
+        win = pal.color(QPalette.ColorRole.Window)
         return {
             "canvas": base.darker(130) if base.lightness() > 60 else base.darker(160),
             "box": fg,
             "fill": QColor(hl.red(), hl.green(), hl.blue(), 28),
             "sel": hl,
-            "label_bg": QColor(0, 0, 0, 150),
+            # The window colour, mostly opaque: dark under the dark theme's light text and
+            # light under the light theme's dark text.
+            "label_bg": QColor(win.red(), win.green(), win.blue(), 200),
             "guide": QColor("#ff3d9a"),
         }
 
@@ -211,6 +217,8 @@ class EditorCanvas(QGraphicsView):
         self.centerOn(r.center())
         # Handles and labels ignore the view's scale, so their placement depends on it.
         self._place_handles()
+        for i in self._labels:
+            self._place_label(i, self.rect_of(i))
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
@@ -220,6 +228,9 @@ class EditorCanvas(QGraphicsView):
         for b in self._boxes.values():
             self.gs.removeItem(b)
         self._boxes.clear()
+        for lb in self._labels.values():
+            self.gs.removeItem(lb)
+        self._labels.clear()
         for h in self._handles:
             self.gs.removeItem(h)
         self._handles.clear()
@@ -268,13 +279,34 @@ class EditorCanvas(QGraphicsView):
                     pp = QPen(col["box"], 1, Qt.PenStyle.DotLine)
                     pp.setCosmetic(True)
                     pic.setPen(pp)
-            label = QGraphicsSimpleTextItem(item_label(item, cfg), box)
-            label.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations)
-            label.setBrush(QBrush(col["sel"] if selected else col["box"]))
-            label.setPos(4 / self.scale_, 2 / self.scale_)
+            self._add_label(i, r, item_label(item, cfg), selected, col)
+            if not is_visible(item):
+                self._labels[i].setOpacity(0.35)
             self.gs.addItem(box)
             self._boxes[i] = box
         self._place_handles()
+
+    def _add_label(self, index: int, r: g.Rect, text: str, selected: bool, col) -> None:
+        """The box's name in its top-left corner, on a backing so it reads over any picture.
+        Labels sit above every box, the selected one's on top, so a box that starts at the
+        same corner can't cover it. They carry no ROLE: a click goes through to the boxes.
+        Both stay a fixed screen size whatever the zoom."""
+        back = QGraphicsRectItem()
+        back.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations)
+        back.setPen(QPen(Qt.PenStyle.NoPen))
+        back.setBrush(QBrush(col["label_bg"]))
+        back.setZValue(LABEL_Z + (len(self.scene_["items"]) if selected else index))
+        label = QGraphicsSimpleTextItem(text, back)
+        label.setBrush(QBrush(col["sel"] if selected else col["box"]))
+        label.setPos(LABEL_PAD_X, LABEL_PAD_Y)
+        tr = label.boundingRect()
+        back.setRect(QRectF(0, 0, tr.width() + 2 * LABEL_PAD_X, tr.height() + 2 * LABEL_PAD_Y))
+        self.gs.addItem(back)
+        self._labels[index] = back
+        self._place_label(index, r)
+
+    def _place_label(self, index: int, r: g.Rect) -> None:
+        self._labels[index].setPos(r.x + 2 / self.scale_, r.y + 2 / self.scale_)
 
     def _place_handles(self) -> None:
         for h in self._handles:
@@ -306,6 +338,8 @@ class EditorCanvas(QGraphicsView):
             return
         box.setPos(r.x, r.y)
         box.setRect(QRectF(0, 0, r.w, r.h))
+        if index in self._labels:
+            self._place_label(index, r)
         if index == self.sel:
             self._place_handles()
 
