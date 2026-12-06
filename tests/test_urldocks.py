@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import http.server
+import subprocess
 import threading
 
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel
 
-from castwright_desk.layouts import qt_state, with_qt_state
+from castwright_desk import urldocks
+from castwright_desk import window as window_module
+from castwright_desk.layouts import SETTLE_MS, LayoutSync, qt_state, with_qt_state
 from castwright_desk.urldocks import (
     DockSpec,
     decode_state,
@@ -249,3 +252,138 @@ def test_pop_out_and_re_dock_never_reloads_the_page(qtbot, settings, probe):
     assert js(qtbot, dock.view, "window.alive") > alive  # and it kept running
     assert dock.loads == 1
     w.url_docks.unload_all()
+
+
+# ---- Chromium only when a page is wanted (desk#31) ----
+
+
+class Remote:
+    """The engine's layout routes, in memory: answers when told to."""
+
+    def __init__(self) -> None:
+        self.docs: dict[str, object] = {}
+        self.waiting: list = []
+
+    def get_layout(self, profile, ok, err):
+        self.waiting.append(lambda: ok(self.docs.get(profile)))
+
+    def put_layout(self, profile, layout, ok, err):
+        self.docs[profile] = layout
+        ok(layout)
+
+    def layout_key(self):
+        return None
+
+    def answer(self):
+        waiting, self.waiting = self.waiting, []
+        for f in waiting:
+            f()
+
+
+class Store(dict):
+    def set(self, k, v):
+        self[k] = v
+
+
+def counting_window(qtbot, settings, made):
+    w = make_window(qtbot, settings)
+
+    def factory(parent, url):
+        made.append(url)
+        return FakeView(parent, url)
+
+    w.url_docks._view_factory = factory
+    return w
+
+
+def local_layout_with_chat(qtbot, settings) -> str:
+    a = make_window(qtbot, settings)
+    a.url_docks.add(CHAT)
+    settle(qtbot)
+    return a.save_state()
+
+
+def test_a_dock_the_engines_layout_drops_never_loads(qtbot, settings):
+    local = Store({"http://e:1#show": local_layout_with_chat(qtbot, settings)})
+    made: list[str] = []
+    w = counting_window(qtbot, settings, made)
+    remote = Remote()
+    sync = LayoutSync(w, remote, local, "http://e:1", parent=w)
+    sync.profile = "show"
+    w.use_layouts(sync)
+    qtbot.wait(SETTLE_MS + 100)
+    chat = w.url_docks.docks[CHAT.id]
+    assert chat.showing and not chat.loaded  # the local layout's dock waits
+
+    remote.docs["show"] = with_qt_state({}, w._default_state)
+    sync.load("show")
+    remote.answer()
+    qtbot.wait(SETTLE_MS + 100)
+    assert w.url_docks.docks == {}
+    assert made == []
+
+
+def test_a_dock_the_engines_layout_keeps_loads_once_it_settles(qtbot, settings):
+    state = local_layout_with_chat(qtbot, settings)
+    local = Store({"http://e:1#show": state})
+    made: list[str] = []
+    w = counting_window(qtbot, settings, made)
+    remote = Remote()
+    remote.docs["show"] = with_qt_state({}, state)
+    sync = LayoutSync(w, remote, local, "http://e:1", parent=w)
+    sync.profile = "show"
+    w.use_layouts(sync)
+    sync.load("show")
+    qtbot.wait(SETTLE_MS + 100)
+    assert made == []
+    remote.answer()
+    qtbot.waitUntil(lambda: made == [CHAT.url], timeout=2000)
+    assert w.url_docks.docks[CHAT.id].loaded
+
+
+def test_docks_load_anyway_if_the_engine_never_answers(qtbot, settings, monkeypatch):
+    monkeypatch.setattr(window_module, "DOCK_HOLD_MS", 200)
+    local = Store({"http://e:1": local_layout_with_chat(qtbot, settings)})
+    made: list[str] = []
+    w = counting_window(qtbot, settings, made)
+    w.use_layouts(LayoutSync(w, Remote(), local, "http://e:1", parent=w))
+    qtbot.waitUntil(lambda: made == [CHAT.url], timeout=2000)
+
+
+def alive(pid: int) -> bool:
+    """Whether process ``pid`` is running (a zombie waiting to be reaped counts as gone)."""
+    out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+    stat = out.stdout.strip()
+    return bool(stat) and not stat.startswith("Z")
+
+
+def test_removing_the_last_dock_ends_its_renderer_and_frees_the_profile(qtbot, settings, probe):
+    pytest.importorskip("PySide6.QtWebEngineWidgets")
+    w = MainWindow(settings=settings)
+    qtbot.addWidget(w)
+    w.show()
+    qtbot.waitExposed(w)
+    a = w.url_docks.add(DockSpec("url-probe001", probe, "Probe"))
+    b = w.url_docks.add(DockSpec("url-probe002", probe, "Probe B"))
+    qtbot.waitUntil(lambda: a.loaded and b.loaded, timeout=2000)
+    for d in (a, b):
+        qtbot.waitUntil(lambda d=d: js(qtbot, d.view, "window.loadId || 0") != 0, timeout=20000)
+    # The renderers by PID: without Chromium's sandbox (CI) they needn't sit under this
+    # process in the process tree.
+    renderers = {d.view.page().renderProcessPid() for d in (a, b)}
+    assert renderers and 0 not in renderers
+    assert all(alive(p) for p in renderers)
+    assert urldocks.has_web_profile()
+
+    w.url_docks.remove(a.spec.id)
+    assert urldocks.has_web_profile()  # B still has a page
+    w.url_docks.remove(b.spec.id)
+    assert not urldocks.has_web_profile()
+    qtbot.waitUntil(lambda: not any(alive(p) for p in renderers), timeout=10000)
+
+    # A dock added later gets a new profile and a working page.
+    c = w.url_docks.add(DockSpec("url-probe003", probe, "Probe C"))
+    qtbot.waitUntil(lambda: c.loaded, timeout=2000)
+    qtbot.waitUntil(lambda: js(qtbot, c.view, "window.loadId || 0") != 0, timeout=20000)
+    w.url_docks.remove(c.spec.id)
+    assert not urldocks.has_web_profile()

@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Protocol
 
-from PySide6.QtCore import QObject, QTimer
+from PySide6.QtCore import QObject, QTimer, Signal
 
 _log = logging.getLogger(__name__)
 
@@ -71,6 +71,10 @@ def with_qt_state(document: Any, state: str) -> dict[str, Any]:
 
 
 class LayoutSync(QObject):
+    #: A layout finished settling on screen. :attr:`answered` says whether the engine has
+    #: answered for this profile yet (with a layout, or with an error).
+    settled = Signal()
+
     def __init__(
         self,
         dock: Dock,
@@ -87,6 +91,9 @@ class LayoutSync(QObject):
         self.profile: str | None = None
         #: Whether the engine keeps layouts; until it's asked, assume not.
         self.remote_ok = False
+        #: Whether the engine has answered a :meth:`load`, so what's shown is no longer only
+        #: this desk's local copy.
+        self.answered = False
         #: What's on screen, as last shown or saved, so a save that changes nothing is skipped.
         self._shown = ""
         #: The layout the engine has, as last read or written, so our own saves coming back
@@ -118,6 +125,7 @@ class LayoutSync(QObject):
     def _settled(self) -> None:
         self._settling = False
         self._shown = self._dock.save_state()
+        self.settled.emit()
 
     @property
     def settling(self) -> bool:
@@ -141,6 +149,7 @@ class LayoutSync(QObject):
             if mine != self._loading:
                 return  # a later switch won
             self.remote_ok = True
+            self.answered = True
             state = qt_state(document)
             self._seen = state
             self._show(state or self._local_state(key))
@@ -150,6 +159,7 @@ class LayoutSync(QObject):
                 return
             _log.info("no layout from the engine for %s: %s", key, why)
             self.remote_ok = False
+            self.answered = True
             self._show(self._local_state(key))
 
         self._remote.get_layout(key, got, failed)
