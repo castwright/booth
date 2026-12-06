@@ -333,6 +333,10 @@ def test_the_token_editor_saves_a_copy_on_a_real_engine(qtbot, owner, engine, se
     d.edit(copy=True)
     qtbot.waitUntil(lambda: d.editor is not None, timeout=5000)
     ed = d.editor
+    # A copy has no author yet, and the engine wants one.
+    qtbot.waitUntil(lambda: "author" in ed.problems.text(), timeout=5000)
+    ed.author.setText("Tester")
+    ed.author.textEdited.emit("Tester")
     # Every one of the engine's tokens is there to edit.
     assert len(ed.fields) == 26 + 2 + 2 + 2
     ed.fields[("colors", "accent")].set_color(QColor("#12ab34"))

@@ -321,7 +321,12 @@ class ThemeEditor(QDialog):
     def _meta(self, value: str, attr: str, placeholder: str = "") -> QLineEdit:
         e = QLineEdit(value)
         e.setPlaceholderText(placeholder)
-        e.textEdited.connect(lambda v: setattr(self.draft, attr, v))
+
+        def set_value(v: str) -> None:
+            setattr(self.draft, attr, v)
+            self.changed()
+
+        e.textEdited.connect(set_value)
         return e
 
     def _token(self, table: str, key: str, value: str) -> QWidget:
@@ -340,6 +345,7 @@ class ThemeEditor(QDialog):
         if not self._id_touched:
             self.draft.id = theme_id(v)
             self.id.setText(self.draft.id)
+        self.changed()
 
     def _id_edited(self, v: str) -> None:
         self.draft.id = v.strip()

@@ -70,6 +70,8 @@ class FakeEngine:
                 for k, v in raw.get("colors", {}).items()
                 if not v.startswith(("#", "rgb", "hsl"))
             ]
+            if not raw.get("author"):
+                bad.append("`author` is empty")
             if bad:
                 ok({"ok": False, "problems": bad})
                 return
@@ -142,7 +144,25 @@ def editor_for(qtbot, qapp, settings, engine, tid="dark", copy=True):
     themes.apply_kept()
     ed = ThemeEditor(themes, engine, draft_from(engine.themes[tid], copy), not copy)
     qtbot.addWidget(ed)
+    if copy:
+        sign(ed)
     return themes, ed
+
+
+def sign(ed, who="Tester"):
+    ed.author.setText(who)
+    ed.author.textEdited.emit(who)
+
+
+def test_a_copy_needs_an_author_before_it_previews(qtbot, qapp, settings):
+    themes = DeskThemes(qapp, settings)
+    e = FakeEngine()
+    ed = ThemeEditor(themes, e, draft_from(e.themes["dark"], True), False)
+    qtbot.addWidget(ed)
+    assert "`author` is empty" in ed.problems.text()
+    assert not ed.save.isEnabled()
+    sign(ed)
+    qtbot.waitUntil(lambda: ed.save.isEnabled() and not ed.problems.text(), timeout=2000)
 
 
 def test_a_colour_change_previews_on_the_whole_desk(qtbot, qapp, settings):
@@ -220,6 +240,7 @@ def test_the_picker_opens_the_editor_and_shows_what_it_saved(qtbot, qapp, settin
     assert d.edit_copy.isEnabled() and not d.edit_own.isEnabled()
     d.edit(copy=True)
     assert d.editor is not None and not d.editor.in_place
+    sign(d.editor)
     d.editor.save_theme()
     assert d.editor is None
     assert d.list.currentItem().data(Qt.ItemDataRole.UserRole)["id"] == "dark-copy"
@@ -232,6 +253,7 @@ def test_cancelling_the_editor_puts_the_picked_theme_back(qtbot, qapp, settings)
     qtbot.addWidget(d)
     d.edit(copy=True)
     ed = d.editor
+    sign(ed)
     ed.fields[("colors", "bg")].set_color(QColor("#102030"))
     ed.preview()
     assert window_bg(qapp) == "#102030"
