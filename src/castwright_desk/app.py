@@ -5,11 +5,12 @@ from __future__ import annotations
 import logging
 import sys
 
-from PySide6.QtCore import QCoreApplication, QStandardPaths, Qt
+from PySide6.QtCore import QCoreApplication, QSettings, QStandardPaths, Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from . import __version__
 from .connection import ConnectionStore, SavedConnectionError, tauri_config_dirs
+from .themes_ui import DeskThemes
 from .window import MainWindow
 
 #: The window class (X11) and app id (Wayland): the name of the desktop file the .deb
@@ -40,7 +41,9 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     app = make_app(sys.argv)
     store = connection_store()
-    window = MainWindow(store)
+    themes = DeskThemes(app, QSettings())
+    themes.apply_kept()
+    window = MainWindow(store, themes=themes)
     window.show()
     try:
         conn = store.load()
