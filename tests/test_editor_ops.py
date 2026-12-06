@@ -158,3 +158,22 @@ def test_whole_mjpeg_parts_are_taken_and_the_rest_kept():
     assert rest == b"\r\n" + part[:30]
     frames, rest = take_frames(rest + part[30:])
     assert frames == [b"JPEG"]
+
+
+def test_audio_device_labels_and_names():
+    system = {"kind": "system", "node": "@DEFAULT_MONITOR@", "name": "System audio"}
+    assert ops.device_label(system) == "System audio: whatever is playing"
+    assert ops.device_label({**system, "following": "LG TV"}).endswith("(now LG TV)")
+    assert ops.device_label({"kind": "input", "node": "m", "name": "Mic", "default": True}) == (
+        "Input: Mic (default)"
+    )
+    assert ops.device_label({"kind": "output", "node": "o.monitor", "name": "TV"}) == "Output: TV"
+    devices = [{"node": "m", "name": "Mic"}]
+    assert ops.device_name("m", devices) == "Mic"
+    assert ops.device_name(ops.SYSTEM_AUDIO, []) == "System audio"
+    assert ops.device_name("typed.node", devices) == "typed.node"
+
+
+def test_a_new_audio_source_keeps_its_node():
+    src = ops.new_source("pipewire-audio", "Mic", {"node": " alsa_input.x "}, [])
+    assert src == {"id": "mic", "name": "Mic", "kind": "pipewire-audio", "node": "alsa_input.x"}

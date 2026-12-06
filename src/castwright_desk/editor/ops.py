@@ -142,13 +142,40 @@ def remove_scene(scene_id: str) -> Op:
     return {"op": "remove-scene", "id": scene_id}
 
 
+#: What the default output is playing, following it when it changes: the engine's name for
+#: System audio.
+SYSTEM_AUDIO = "@DEFAULT_MONITOR@"
+
+
+def device_label(d: dict[str, Any]) -> str:
+    """A line in the audio picker for one of ``audio.devices``'s entries."""
+    name = str(d.get("name") or d.get("node") or "")
+    kind = d.get("kind")
+    if kind == "system":
+        follows = d.get("following")
+        return f"{name}: whatever is playing" + (f" (now {follows})" if follows else "")
+    tail = " (default)" if d.get("default") else ""
+    if kind == "output":
+        return f"Output: {name}{tail}"
+    return f"Input: {name}{tail}"
+
+
+def device_name(node: str, devices: list[dict[str, Any]]) -> str:
+    """A name for a new audio source on ``node``: the device's own."""
+    for d in devices:
+        if d.get("node") == node and d.get("name"):
+            return str(d["name"])
+    return "System audio" if node == SYSTEM_AUDIO else node
+
+
 @dataclass(frozen=True)
 class Field:
     """A setting a new source asks for in the add form."""
 
     key: str
     label: str
-    #: ``text``, ``number``, ``color`` or ``checkbox``.
+    #: ``text``, ``number``, ``color``, ``checkbox`` or ``audio-device`` (a picker of what the
+    #: engine can capture, from ``audio.devices``; a node name can be typed too).
     type: str
     value: Any
 
@@ -182,6 +209,10 @@ NEW_SOURCE_KINDS: dict[str, SourceKind] = {
     "media": SourceKind(
         "Media file",
         (Field("path", "File", "text", ""), Field("loop", "Loop", "checkbox", True)),
+    ),
+    "pipewire-audio": SourceKind(
+        "Audio",
+        (Field("node", "Device", "audio-device", SYSTEM_AUDIO),),
     ),
     "test-pattern": SourceKind(
         "Test pattern",

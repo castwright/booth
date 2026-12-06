@@ -427,6 +427,55 @@ def test_create_a_source_as_one_change(ed, qtbot):
     assert [s["id"] for s in ed.cfg["sources"]] == ["cam", "logo", "mic"]
 
 
+def open_add(ed, qtbot):
+    from castwright_desk.editor.panel import AddDialog
+
+    d = AddDialog(ed.cfg, ed.scene(), ed, load_devices=ed.load_audio_devices)
+    d.kind.setCurrentIndex(d.kind.findData("pipewire-audio"))
+    return d
+
+
+def test_add_an_audio_source_from_the_engines_devices(ed, qtbot):
+    d = open_add(ed, qtbot)
+    pick = d.inputs["node"]
+    qtbot.waitUntil(lambda: pick.findData("alsa_input.dji") >= 0)
+    labels = [pick.itemText(i) for i in range(pick.count()) if pick.itemData(i)]
+    assert labels == [
+        "System audio: whatever is playing (now LG TV)",
+        "Input: DJI Mic (default)",
+        "Input: ClearClick",
+        "Output: LG TV (default)",
+    ]
+    assert d.values() == {"node": "@DEFAULT_MONITOR@"}  # System audio by default
+    pick.setCurrentIndex(pick.findData("alsa_input.dji"))
+    d._create()
+    assert d.choice == ("new", ("pipewire-audio", "DJI Mic", {"node": "alsa_input.dji"}))
+    ed.create_source(*d.choice[1])
+    settle(qtbot, ed, 1)
+    op = last_edit(ed)
+    assert op["ops"][0]["source"] == {
+        "id": "dji-mic",
+        "name": "DJI Mic",
+        "kind": "pipewire-audio",
+        "node": "alsa_input.dji",
+    }
+    assert op["ops"][1]["item"] == {"source": "dji-mic"}  # sound only: no box
+
+
+def test_system_audio_and_a_typed_node_work_without_the_device_list(ed, qtbot):
+    ed.sock.no_devices = True
+    d = open_add(ed, qtbot)
+    pick = d.inputs["node"]
+    qtbot.wait(100)
+    assert pick.itemData(0) == "@DEFAULT_MONITOR@"
+    d._create()
+    assert d.choice == ("new", ("pipewire-audio", "System audio", {"node": "@DEFAULT_MONITOR@"}))
+    pick.setEditText("alsa_input.unplugged")
+    d._create()
+    assert d.choice[1][2] == {"node": "alsa_input.unplugged"}
+    assert d.choice[1][1] == "alsa_input.unplugged"
+
+
 def test_duplicate_and_remove_buttons(ed, qtbot):
     ed.select(1)
     ed.dup_btn.click()
