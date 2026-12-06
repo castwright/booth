@@ -26,6 +26,7 @@ from .connect_dialog import ConnectDialog
 from .connection import Connection, ConnectionStore, SavedConnectionError
 from .engine import Engine
 from .layouts import LAYOUT_VERSION, LayoutSync
+from .preview import PreviewPanel
 from .topbar import TopBar
 
 Area = Qt.DockWidgetArea
@@ -121,12 +122,16 @@ class MainWindow(QMainWindow):
             | QDockWidget.DockWidgetFeature.DockWidgetMovable
             | QDockWidget.DockWidgetFeature.DockWidgetFloatable
         )
-        body = QLabel(f"{p.title}\n\nPlaceholder: the real panel is {p.issue}.")
-        body.setObjectName(f"placeholder-{p.id}")
-        body.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        body.setWordWrap(True)
-        body.setMinimumSize(120, 80)
-        dock.setWidget(body)
+        if p.id == "preview":
+            self.preview = PreviewPanel()
+            dock.setWidget(self.preview)
+        else:
+            body = QLabel(f"{p.title}\n\nPlaceholder: the real panel is {p.issue}.")
+            body.setObjectName(f"placeholder-{p.id}")
+            body.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            body.setWordWrap(True)
+            body.setMinimumSize(120, 80)
+            dock.setWidget(body)
         dock.dockLocationChanged.connect(self._layout_changed)
         dock.topLevelChanged.connect(self._layout_changed)
         dock.visibilityChanged.connect(self._layout_changed)
@@ -236,6 +241,7 @@ class MainWindow(QMainWindow):
         self.sync = LayoutSync(self, e, self.local, conn.url, parent=self)
         e.changed.connect(self._engine_changed)
         self.topbar.set_engine(e)
+        self.preview.set_engine(e)
         self.sync.show_local()
         e.start()
 
