@@ -2,23 +2,19 @@
 
 from __future__ import annotations
 
+import logging
 import sys
 
-from PySide6.QtWidgets import QApplication, QLabel, QMainWindow
+from PySide6.QtCore import QStandardPaths
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from . import __version__
+from .connection import ConnectionStore, SavedConnectionError, tauri_config_dirs
+from .window import MainWindow
 
 #: The window class (X11) and app id (Wayland). Window rules match on it, such as
 #: the bench's KWin rule that keeps Castwright windows on the small display.
 APP_ID = "castwright-desk"
-
-
-class MainWindow(QMainWindow):
-    def __init__(self) -> None:
-        super().__init__()
-        self.setWindowTitle("Castwright")
-        self.setCentralWidget(QLabel("Not connected"))
-        self.resize(1280, 800)
 
 
 def make_app(argv: list[str]) -> QApplication:
@@ -30,10 +26,26 @@ def make_app(argv: list[str]) -> QApplication:
     return app
 
 
+def connection_store() -> ConnectionStore:
+    config = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppConfigLocation)
+    return ConnectionStore(config, legacy_dirs=tauri_config_dirs())
+
+
 def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     app = make_app(sys.argv)
-    window = MainWindow()
+    store = connection_store()
+    window = MainWindow(store)
     window.show()
+    try:
+        conn = store.load()
+    except SavedConnectionError as err:
+        QMessageBox.warning(window, "Engine", str(err))
+        conn = None
+    if conn is not None:
+        window.start(conn)
+    else:
+        window.ask_connection("Connect to an engine")
     return app.exec()
 
 

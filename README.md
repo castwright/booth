@@ -13,6 +13,35 @@ uv sync
 uv run castwright-desk
 ```
 
+It asks for the engine the first time: paste the link `castwright-engine control-url` prints, or the address and the token. The address goes in the desk's config folder and the token in the system keyring, under `castwright-desk` keyed by the URL — the same entries the Tauri desk used, so a machine that ran that one connects straight away.
+
+A desk started by a script skips the keyring:
+
+```bash
+CASTWRIGHT_DESK_URL=http://127.0.0.1:4466 \
+CASTWRIGHT_DESK_TOKEN_FILE=~/engine-token \
+uv run castwright-desk
+```
+
+## What's in it so far
+
+- **The engine link** — the API's WebSocket, with its state and events, reconnecting on its own (1 s, doubling to 8 s). A token the engine turns down stops the retries and asks again.
+- **Docks** — every panel is a Qt dock: tab it, split it, pop it out into its own window, double-click the title to put it back. The panels are placeholders for now.
+- **Layouts per profile, on the engine** — `GET`/`PUT /profiles/{profile}/layout`. The desk keeps its layout under `castwright-desk-qt` in that document and leaves the rest alone, so it can't clash with the Tauri desk's. Move something on one desk and the others follow.
+- **The top bar** — engine and status, the profile switcher, and a hold to go live or to end. When the engine won't go live, its preflight problems are listed in its own words, with **Go live anyway** for the ones it lets you override.
+
+## Tests
+
+```bash
+uv run pytest
+```
+
+The tests against a real engine are skipped unless `CASTWRIGHT_TEST_ENGINE` names a `castwright-engine` binary. They run it on loopback with a throwaway token and layouts folder, and colour cards only:
+
+```bash
+CASTWRIGHT_TEST_ENGINE=~/.cache/cargo-target/release/castwright-engine uv run pytest
+```
+
 ## Licence
 
 [AGPL-3.0-or-later](LICENSE). Bundled third-party components are listed in [NOTICES](NOTICES).

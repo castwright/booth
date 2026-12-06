@@ -1,0 +1,245 @@
+"""Against a real engine on loopback, with a throwaway token and layouts folder.
+
+Skipped unless ``CASTWRIGHT_TEST_ENGINE`` names a ``castwright-engine`` binary (CI has none):
+
+    CASTWRIGHT_TEST_ENGINE=~/.cache/cargo-target/release/castwright-engine uv run pytest
+
+The engine gets a config of colour cards only: no cameras, no outputs, nothing on air.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import signal
+import socket
+import subprocess
+import time
+import urllib.request
+from pathlib import Path
+
+import pytest
+from PySide6.QtCore import Qt
+
+from castwright_desk.connection import Connection
+from castwright_desk.engine import OPEN, RECONNECTING, UNAUTHORIZED, Engine
+from castwright_desk.layouts import QT_KEY, qt_state
+from castwright_desk.window import MainWindow
+
+BINARY = os.environ.get("CASTWRIGHT_TEST_ENGINE", "")
+pytestmark = pytest.mark.skipif(
+    not BINARY or not Path(BINARY).expanduser().exists(),
+    reason="set CASTWRIGHT_TEST_ENGINE to a castwright-engine binary",
+)
+
+CONFIG = """
+schema_version = 1
+active_profile = "show"
+
+[[profile]]
+id = "show"
+name = "Show"
+program_scene = "blue"
+
+[[profile]]
+id = "alt"
+name = "Alt"
+program_scene = "red"
+
+[[source]]
+id = "blue"
+name = "Blue card"
+kind = "color"
+color = "#3050a0"
+
+[[source]]
+id = "red"
+name = "Red card"
+kind = "color"
+color = "#a03030"
+
+[[scene]]
+id = "blue"
+name = "Blue"
+  [[scene.items]]
+  source = "blue"
+
+[[scene]]
+id = "red"
+name = "Red"
+  [[scene.items]]
+  source = "red"
+"""
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class RealEngine:
+    def __init__(self, tmp: Path) -> None:
+        self.tmp = tmp
+        self.token = secrets.token_hex(16)
+        (tmp / "token").write_text(self.token)
+        (tmp / "config.toml").write_text(CONFIG)
+        (tmp / "layouts").mkdir()
+        self.port = free_port()
+        self.obs_port = free_port()
+        self.url = f"http://127.0.0.1:{self.port}"
+        self.proc: subprocess.Popen | None = None
+
+    def start(self) -> None:
+        env = dict(
+            os.environ,
+            CASTWRIGHT_CONFIG=str(self.tmp / "config.toml"),
+            CASTWRIGHT_BIND=f"127.0.0.1:{self.port}",
+            CASTWRIGHT_OBS_BIND=f"127.0.0.1:{self.obs_port}",
+            CASTWRIGHT_API_TOKEN_FILE=str(self.tmp / "token"),
+            CASTWRIGHT_LAYOUTS_DIR=str(self.tmp / "layouts"),
+        )
+        for k in ("CASTWRIGHT_VA_JPEG", "CASTWRIGHT_VA_DMABUF", "CASTWRIGHT_API_TOKEN"):
+            env.pop(k, None)
+        log = (self.tmp / "engine.log").open("a")
+        self.proc = subprocess.Popen(
+            [str(Path(BINARY).expanduser())], env=env, stdout=log, stderr=log
+        )
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            try:
+                urllib.request.urlopen(self.url + "/health", timeout=1).close()
+                return
+            except OSError:
+                if self.proc.poll() is not None:
+                    raise RuntimeError((self.tmp / "engine.log").read_text()[-2000:]) from None
+                time.sleep(0.1)
+        raise RuntimeError("the engine didn't come up")
+
+    def stop(self) -> None:
+        if self.proc and self.proc.poll() is None:
+            self.proc.send_signal(signal.SIGTERM)
+            try:
+                self.proc.wait(10)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+        self.proc = None
+
+    def http(self, verb: str, path: str, body=None):
+        req = urllib.request.Request(
+            self.url + path,
+            method=verb,
+            data=None if body is None else json.dumps(body).encode(),
+            headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return json.loads(r.read() or b"null")
+
+    @property
+    def conn(self) -> Connection:
+        return Connection(self.url, self.token)
+
+
+@pytest.fixture
+def engine(tmp_path):
+    e = RealEngine(tmp_path)
+    e.start()
+    yield e
+    e.stop()
+
+
+def connected(qtbot, owner, conn: Connection) -> tuple[Engine, list[str]]:
+    e = Engine(conn, parent=owner)
+    changes: list[str] = []
+    e.changed.connect(changes.append)
+    e.start()
+    qtbot.waitUntil(lambda: e.phase == OPEN and "all" in changes, timeout=10_000)
+    return e, changes
+
+
+def test_it_connects_and_reads_the_engine(qtbot, owner, engine):
+    e, _ = connected(qtbot, owner, engine.conn)
+    assert e.state["profile"] == "show"
+    assert [p["id"] for p in e.state["profiles"]] == ["show", "alt"]
+    got = []
+    e.call("program.get", ok=got.append)
+    qtbot.waitUntil(lambda: bool(got), timeout=5000)
+    assert got[0]["scene"] == "blue"
+
+
+def test_a_wrong_token_is_told_apart_from_a_down_engine(qtbot, owner, engine):
+    e = Engine(Connection(engine.url, "not-the-token"), parent=owner)
+    e.start()
+    qtbot.waitUntil(lambda: e.phase == UNAUTHORIZED, timeout=10_000)
+
+
+def test_the_layout_round_trips_bare_and_beside_the_tauri_desks(qtbot, owner, engine):
+    tauri = {"grid": {"root": {"type": "branch"}}, "panels": {"preview": {}}}
+    engine.http("PUT", "/profiles/show/layout", tauri)
+    e, _ = connected(qtbot, owner, engine.conn)
+
+    got = []
+    e.get_layout("show", got.append, pytest.fail)
+    qtbot.waitUntil(lambda: bool(got), timeout=5000)
+    assert got[0] == tauri
+
+    doc = dict(tauri, **{QT_KEY: {"version": 1, "state": "QUJD"}})
+    put = []
+    e.put_layout("show", doc, put.append, pytest.fail)
+    qtbot.waitUntil(lambda: bool(put), timeout=5000)
+    # Stored as sent: not wrapped in another {"layout": …}.
+    assert json.loads((engine.tmp / "layouts" / "show.json").read_text()) == doc
+    assert engine.http("GET", "/profiles/show/layout") == {"profile": "show", "layout": doc}
+
+
+def test_a_window_saves_restores_and_follows(qtbot, owner, engine, settings):
+    w = MainWindow(settings=settings)
+    qtbot.addWidget(w)
+    w.show()
+    w.start(engine.conn)
+    qtbot.waitUntil(lambda: w.engine.phase == OPEN and w.sync.remote_ok, timeout=10_000)
+    qtbot.waitUntil(lambda: not w.sync.settling, timeout=3000)
+
+    # Move the mixer: it's saved to the engine, beside whatever else is in the document.
+    engine.http("PUT", "/profiles/show/layout", {"grid": {"x": 1}, "panels": {}})
+    w.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, w.docks["mixer"])
+    w.sync.changed()
+
+    def stored():
+        return engine.http("GET", "/profiles/show/layout")["layout"]
+
+    qtbot.waitUntil(lambda: qt_state(stored()) == w.save_state(), timeout=5000)
+    assert stored()["grid"] == {"x": 1}
+
+    # A fresh desk opens the same way.
+    w2 = MainWindow(settings=settings)
+    qtbot.addWidget(w2)
+    w2.show()
+    w2.start(engine.conn)
+    qtbot.waitUntil(
+        lambda: w2.dockWidgetArea(w2.docks["mixer"]) == Qt.DockWidgetArea.RightDockWidgetArea,
+        timeout=10_000,
+    )
+
+    # Another desk (curl, here) changes the layout: both follow it.
+    other = MainWindow(settings=settings)
+    qtbot.addWidget(other)
+    other.docks["mixer"].setFloating(True)
+    doc = stored()
+    doc[QT_KEY]["state"] = other.save_state()
+    engine.http("PUT", "/profiles/show/layout", doc)
+    qtbot.waitUntil(lambda: w.docks["mixer"].isFloating(), timeout=5000)
+    qtbot.waitUntil(lambda: w2.docks["mixer"].isFloating(), timeout=5000)
+
+
+def test_it_survives_an_engine_restart(qtbot, owner, engine):
+    e, changes = connected(qtbot, owner, engine.conn)
+    engine.stop()
+    qtbot.waitUntil(lambda: e.phase == RECONNECTING, timeout=10_000)
+    qtbot.wait(1500)  # a try or two while it's down
+    changes.clear()
+    engine.start()
+    qtbot.waitUntil(lambda: e.phase == OPEN and "all" in changes, timeout=20_000)
+    assert e.state["profile"] == "show"
