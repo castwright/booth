@@ -355,7 +355,7 @@ def test_docks_load_anyway_if_the_engine_never_answers(qtbot, settings, monkeypa
 def descendants() -> list[str]:
     """The ``--type`` of each process under this one (Chromium's zygotes, renderers…)."""
     rows = subprocess.run(
-        ["ps", "-e", "-o", "pid=,ppid=,args="], capture_output=True, text=True, check=True
+        ["ps", "-ww", "-e", "-o", "pid=,ppid=,args="], capture_output=True, text=True, check=True
     ).stdout.splitlines()
     procs = [[*r.split(None, 2), ""] for r in rows if r.strip()]
     mine, out, grew = {str(os.getpid())}, [], True
