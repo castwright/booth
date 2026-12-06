@@ -61,3 +61,79 @@ def unit_meta(u: dict[str, Any] | None, role: str) -> str:
     if u.get("down_for_ms"):
         bits.append(f"down {js_round(u['down_for_ms'] / 1000)} s")
     return " · ".join(bits)
+
+
+# ---- stream events ----
+
+#: Currencies shown with a symbol; the rest as their ISO code. Zero-decimal ones show no cents.
+CURRENCY_SYMBOLS = {"USD": "$", "CAD": "CA$", "AUD": "A$", "EUR": "€", "GBP": "£", "JPY": "¥"}
+ZERO_DECIMAL = {"JPY", "KRW", "CLP", "ISK", "HUF", "TWD", "VND", "IDR"}
+
+
+def money(micros: int, currency: str) -> str:
+    """Money in millionths of the currency's unit, the way the engine keeps it: ``$5.00``,
+    ``¥500``, ``12.50 BRL``."""
+    cur = (currency or "").upper()
+    value = micros / 1_000_000
+    text = f"{value:,.0f}" if cur in ZERO_DECIMAL else f"{value:,.2f}"
+    sym = CURRENCY_SYMBOLS.get(cur)
+    return f"{sym}{text}" if sym else f"{text} {cur}".strip()
+
+
+def tier(t: Any) -> str:
+    """A sub's tier as Twitch sends it (``1000``) or a YouTube level name, as is."""
+    if t in ("1000", "2000", "3000"):
+        return f"Tier {int(t) // 1000}"
+    return str(t) if t else ""
+
+
+def who(event: dict[str, Any]) -> str:
+    """The name to show for an event, as the engine's ``User::shown`` picks it."""
+    u = event.get("user") or {}
+    if u.get("anonymous"):
+        return "Anonymous"
+    return u.get("display") or u.get("login") or "Anonymous"
+
+
+def what(event: dict[str, Any]) -> str:
+    """What someone did, after their name: ``gifted 5``, ``100 bits``, ``Super Chat $5.00``."""
+    kind = event.get("kind")
+    a = event.get("amount") or {}
+    count = a.get("count") or 0
+    t = tier(a.get("tier"))
+    cash = money(a["micros"], a.get("currency", "")) if "micros" in a else ""
+
+    def with_tier(text: str) -> str:
+        return f"{text} ({t})" if t else text
+
+    if kind == "follow":
+        return "followed"
+    if kind == "sub":
+        return with_tier("subscribed")
+    if kind == "resub":
+        return with_tier("resubscribed")
+    if kind == "gift":
+        return with_tier(f"gifted {count:,}")
+    if kind == "member_gift":
+        return f"gifted {count:,} membership{'' if count == 1 else 's'}"
+    if kind == "cheer":
+        return f"{a.get('bits', 0):,} bits"
+    if kind == "super_chat":
+        return f"Super Chat {cash}".strip()
+    if kind == "super_sticker":
+        return f"Super Sticker {cash}".strip()
+    if kind == "member":
+        return with_tier("became a member")
+    if kind == "member_milestone":
+        return with_tier("member milestone")
+    if kind == "raid":
+        return f"raided with {a.get('viewers', 0):,}"
+    if kind == "redemption":
+        return "redeemed"
+    if kind == "hype_train":
+        return "hype train"
+    if kind == "charity":
+        return f"gave to charity {cash}".strip()
+    if kind == "donation":
+        return f"donated {cash}".strip()
+    return str(kind or "")

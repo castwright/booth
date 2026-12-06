@@ -1,4 +1,4 @@
-"""The built-in panels: scenes, mixer, sources, destinations and stats.
+"""The built-in panels: scenes, mixer, sources, destinations, stats and the hit list.
 
 Each is a :class:`~.base.PanelWidget` that follows one engine and redraws when the part of
 its state it shows changes. The window asks :func:`make_panel` for a dock's body by panel id;
@@ -13,6 +13,7 @@ from PySide6.QtCore import QSettings
 
 from .base import PanelWidget
 from .health import HealthPanel
+from .hitlist import HitListPanel
 from .mixer import MixerPanel
 from .scenes import ScenesPanel
 from .stats import StatsPanel
@@ -24,6 +25,7 @@ FACTORIES: dict[str, Callable[[QSettings], PanelWidget]] = {
     "sources": lambda _settings: HealthPanel("sources"),
     "destinations": lambda _settings: HealthPanel("destinations"),
     "stats": lambda _settings: StatsPanel(),
+    "hitlist": lambda settings: HitListPanel(settings),
 }
 
 
@@ -36,6 +38,7 @@ def make_panel(panel_id: str, settings: QSettings) -> PanelWidget | None:
 __all__ = [
     "FACTORIES",
     "HealthPanel",
+    "HitListPanel",
     "MixerPanel",
     "PanelWidget",
     "ScenesPanel",
