@@ -4,7 +4,8 @@ Skipped unless ``CASTWRIGHT_TEST_ENGINE`` names a ``castwright-engine`` binary (
 
     CASTWRIGHT_TEST_ENGINE=~/.cache/cargo-target/release/castwright-engine uv run pytest
 
-The engine gets a config of colour cards only: no cameras, no outputs, nothing on air.
+The engine gets a config of colour cards only: no cameras, no outputs, nothing on air. It
+binds free ports, or the two in ``CASTWRIGHT_TEST_PORTS`` (``api,obs``) on a shared machine.
 """
 
 from __future__ import annotations
@@ -86,8 +87,11 @@ class RealEngine:
         (tmp / "token").write_text(self.token)
         (tmp / "config.toml").write_text(CONFIG)
         (tmp / "layouts").mkdir()
-        self.port = free_port()
-        self.obs_port = free_port()
+        fixed = os.environ.get("CASTWRIGHT_TEST_PORTS", "")
+        if fixed:
+            self.port, self.obs_port = (int(p) for p in fixed.split(","))
+        else:
+            self.port, self.obs_port = free_port(), free_port()
         self.url = f"http://127.0.0.1:{self.port}"
         self.proc: subprocess.Popen | None = None
 
