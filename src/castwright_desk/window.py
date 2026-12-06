@@ -27,6 +27,7 @@ from .connection import Connection, ConnectionStore, SavedConnectionError
 from .engine import Engine
 from .layouts import LAYOUT_VERSION, LayoutSync
 from .preview import PreviewPanel
+from .themes_ui import DeskThemes, ThemeDialog
 from .topbar import TopBar
 
 Area = Qt.DockWidgetArea
@@ -71,6 +72,7 @@ class MainWindow(QMainWindow):
         self,
         store: ConnectionStore | None = None,
         settings: QSettings | None = None,
+        themes: DeskThemes | None = None,
     ) -> None:
         super().__init__()
         self.setWindowTitle("Castwright")
@@ -78,6 +80,7 @@ class MainWindow(QMainWindow):
         self.store = store
         self.settings = settings or QSettings()
         self.local = SettingsStore(self.settings)
+        self.themes = themes
         self.engine: Engine | None = None
         self.sync: LayoutSync | None = None
 
@@ -212,6 +215,9 @@ class MainWindow(QMainWindow):
         engine = QAction("&Engine…", self)
         engine.triggered.connect(lambda: self.ask_connection("Engine"))
         desk.addAction(engine)
+        theme = QAction("&Theme…", self)
+        theme.triggered.connect(self.pick_theme)
+        desk.addAction(theme)
         desk.addSeparator()
         quit_ = QAction("&Quit", self)
         quit_.setShortcut("Ctrl+Q")
@@ -249,10 +255,17 @@ class MainWindow(QMainWindow):
         e, s = self.engine, self.sync
         if self.sender() is not e or e is None or s is None:
             return
+        if self.themes is not None and change in ("all", "themes"):
+            self.themes.refresh(e)
         if change in ("all", "profile"):
             s.load(e.state["profile"])
         elif change == "layout":
             s.changed_elsewhere(e.state["layout_changed"])
+
+    def pick_theme(self) -> None:
+        if self.themes is None:
+            return
+        ThemeDialog(self.themes, self.engine, self).exec()
 
     def _connection_wanted(self) -> None:
         e = self.engine
