@@ -460,7 +460,9 @@ class UrlDocks(QObject):
         if self._menu is not None:
             self._menu.removeAction(d.toggleViewAction())
         self._window.removeDockWidget(d)
-        d.setParent(None)
+        # Still the window's child, so Qt owns it: freed later, as the Remove button that
+        # asked for this may still be on the stack.
+        d.hide()
         d.deleteLater()
 
     def keep(self, specs: list[DockSpec]) -> list[UrlDock]:
