@@ -1,0 +1,44 @@
+"""The built-in panels: scenes, mixer, sources, destinations and stats.
+
+Each is a :class:`~.base.PanelWidget` that follows one engine and redraws when the part of
+its state it shows changes. The window asks :func:`make_panel` for a dock's body by panel id;
+the program preview and the scene editor are built elsewhere.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from PySide6.QtCore import QSettings
+
+from .base import PanelWidget
+from .health import HealthPanel
+from .mixer import MixerPanel
+from .scenes import ScenesPanel
+from .stats import StatsPanel
+
+#: Panel id → how to make its body, given the desk's settings.
+FACTORIES: dict[str, Callable[[QSettings], PanelWidget]] = {
+    "scenes": lambda settings: ScenesPanel(settings),
+    "mixer": lambda _settings: MixerPanel(),
+    "sources": lambda _settings: HealthPanel("sources"),
+    "destinations": lambda _settings: HealthPanel("destinations"),
+    "stats": lambda _settings: StatsPanel(),
+}
+
+
+def make_panel(panel_id: str, settings: QSettings) -> PanelWidget | None:
+    """The body for ``panel_id``, or None when it isn't one of these."""
+    make = FACTORIES.get(panel_id)
+    return make(settings) if make else None
+
+
+__all__ = [
+    "FACTORIES",
+    "HealthPanel",
+    "MixerPanel",
+    "PanelWidget",
+    "ScenesPanel",
+    "StatsPanel",
+    "make_panel",
+]

@@ -28,6 +28,7 @@ uv run castwright-desk
 - **The engine link** — the API's WebSocket, with its state and events, reconnecting on its own (1 s, doubling to 8 s). A token the engine turns down stops the retries and asks again.
 - **Docks** — every panel is a Qt dock: tab it, split it, pop it out into its own window, double-click the title to put it back. The panels are placeholders for now.
 - **Layouts per profile, on the engine** — `GET`/`PUT /profiles/{profile}/layout`. The desk keeps its layout under `castwright-desk-qt` in that document and leaves the rest alone, so it can't clash with the Tauri desk's. Move something on one desk and the others follow.
+- **The scene editor** — the scene on a canvas at program resolution: drag to move, handles to resize (corners keep the shape; Shift frees them), Alt-drag a handle to crop, with snapping to the canvas and the other boxes (hold Ctrl to turn it off). A layer list to reorder, hide, lock and rename; exact numbers for position, size, crop, rotation, fit and opacity; filters; and new, duplicate, rename and delete for scenes. Every change is an engine edit, so undo and redo are the engine's and cover every client's changes.
 - **The top bar** — engine and status, the profile switcher, and a hold to go live or to end. When the engine won't go live, its preflight problems are listed in its own words, with **Go live anyway** for the ones it lets you override.
 
 ## Tests
@@ -36,7 +37,7 @@ uv run castwright-desk
 uv run pytest
 ```
 
-The tests against a real engine are skipped unless `CASTWRIGHT_TEST_ENGINE` names a `castwright-engine` binary. They run it on loopback with a throwaway token and layouts folder, and colour cards only:
+The tests against a real engine are skipped unless `CASTWRIGHT_TEST_ENGINE` names a `castwright-engine` binary. They run it on loopback with a throwaway token and layouts folder, and colour cards only. On macOS the engine has no editor, so the scene editor's real-engine tests skip there and run on Linux:
 
 ```bash
 CASTWRIGHT_TEST_ENGINE=~/.cache/cargo-target/release/castwright-engine uv run pytest

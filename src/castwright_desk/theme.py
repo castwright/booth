@@ -339,6 +339,8 @@ QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
         app.setPalette(self.palette())
         app.setFont(self.font)
         app.setStyleSheet(self.stylesheet())
+        # For what the palette has no slot for: the panels' meters and health pills.
+        app.setProperty("cwTheme", self)
 
 
 def _is_light(bg: str | None) -> bool:
