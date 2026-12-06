@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import sys
 
-from PySide6.QtCore import QSettings, QStandardPaths
+from PySide6.QtCore import QCoreApplication, QSettings, QStandardPaths, Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from . import __version__
@@ -21,6 +21,9 @@ APP_ID = "com.castwright.castwright-desk"
 
 
 def make_app(argv: list[str]) -> QApplication:
+    # Qt WebEngine (the URL docks) needs this set before the QApplication exists, even though
+    # it only starts when a dock first shows a page.
+    QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
     app = QApplication.instance() or QApplication(argv)
     app.setApplicationName("Castwright")
     app.setApplicationVersion(__version__)

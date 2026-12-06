@@ -29,6 +29,7 @@ from .layouts import LAYOUT_VERSION, LayoutSync
 from .panels import PanelWidget, make_panel
 from .themes_ui import DeskThemes, ThemeDialog
 from .topbar import TopBar
+from .urldocks import UrlDocks, decode_state, encode_state
 
 Area = Qt.DockWidgetArea
 
@@ -96,6 +97,10 @@ class MainWindow(QMainWindow):
         self.panels: dict[str, PanelWidget] = {}
         for p in PANELS:
             self.docks[p.id] = self._make_dock(p)
+        # Web pages as docks (desk#5): made and dropped as layouts and the user ask.
+        self.url_docks = UrlDocks(self)
+        self.url_docks.on_new_dock = self._follow_dock
+        self.url_docks.changed.connect(self._layout_changed)
 
         self.topbar = TopBar()
         self.topbar.connection_wanted.connect(self._connection_wanted)
@@ -132,11 +137,15 @@ class MainWindow(QMainWindow):
             dock.setWidget(body)
         else:
             dock.setWidget(self._placeholder(p))
+        self._follow_dock(dock)
+        return dock
+
+    def _follow_dock(self, dock: QDockWidget) -> None:
+        """Saves the layout when ``dock`` moves."""
         dock.dockLocationChanged.connect(self._layout_changed)
         dock.topLevelChanged.connect(self._layout_changed)
         dock.visibilityChanged.connect(self._layout_changed)
         dock.installEventFilter(self)
-        return dock
 
     @staticmethod
     def _placeholder(p: Panel) -> QLabel:
@@ -166,6 +175,10 @@ class MainWindow(QMainWindow):
             dock.show()
         d["preview"].raise_()
         d["destinations"].raise_()
+        for u in self.url_docks.docks.values():
+            self.removeDockWidget(u)
+            self.url_docks.place(u)
+            u.show()
         w, h = max(self.width(), 800), max(self.height(), 500)
         self.resizeDocks(
             [d["preview"], d["scenes"]], [int(w * 0.62), int(w * 0.38)], Qt.Orientation.Horizontal
@@ -177,9 +190,15 @@ class MainWindow(QMainWindow):
     # The Dock side of LayoutSync.
 
     def save_state(self) -> str:
-        return bytes(self.saveState(LAYOUT_VERSION).toBase64().data()).decode("ascii")
+        qt = bytes(self.saveState(LAYOUT_VERSION).toBase64().data()).decode("ascii")
+        return encode_state(qt, self.url_docks.specs())
 
     def restore_state(self, state: str | None) -> None:
+        # The layout's URL docks first, so the Qt state has them to place. Ones that stay
+        # keep their page.
+        state, specs = decode_state(state)
+        for d in self.url_docks.keep(specs):
+            d.show()
         if state:
             try:
                 raw = QByteArray.fromBase64(state.encode("ascii"))
@@ -233,6 +252,7 @@ class MainWindow(QMainWindow):
         for p in PANELS:
             docks.addAction(self.docks[p.id].toggleViewAction())
         docks.addSeparator()
+        self.url_docks.attach_menu(docks)
         reset = QAction("&Reset layout", self)
         reset.triggered.connect(self.reset_layout)
         docks.addAction(reset)
@@ -303,6 +323,7 @@ class MainWindow(QMainWindow):
         if self.sync is not None:
             self.sync.save()
         self.settings.setValue("window/geometry", self.saveGeometry())
+        self.url_docks.unload_all()
         if self.engine is not None:
             self.engine.stop()
         super().closeEvent(event)
