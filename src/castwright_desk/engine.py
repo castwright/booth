@@ -377,6 +377,13 @@ class Engine(QObject):
             self.changed.emit("edited")
             self.call("program.get", ok=self._take_program)
             self.call("catalog.get", ok=self._take_catalog)
+            # An edit can add or remove an audio source, and with it a mixer strip.
+            self.call("audio.get", ok=self._take_audio)
+
+    def _take_audio(self, audio: Any) -> None:
+        if isinstance(audio, dict) and isinstance(audio.get("strips"), list):
+            self.state["audio"] = audio
+            self.changed.emit("audio")
 
     def _take_profiles(self, p: Any) -> None:
         if not isinstance(p, dict):

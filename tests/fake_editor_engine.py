@@ -13,6 +13,19 @@ from PySide6.QtCore import QObject, QTimer
 
 from conftest import FakeSocket
 
+AUDIO_DEVICES = [
+    {
+        "kind": "system",
+        "node": "@DEFAULT_MONITOR@",
+        "name": "System audio",
+        "default": False,
+        "following": "LG TV",
+    },
+    {"kind": "input", "node": "alsa_input.dji", "name": "DJI Mic", "default": True},
+    {"kind": "input", "node": "alsa_input.tuner", "name": "ClearClick", "default": False},
+    {"kind": "output", "node": "alsa_output.hdmi.monitor", "name": "LG TV", "default": True},
+]
+
 FILTER_KINDS = [
     {
         "type": "color-correction",
@@ -123,6 +136,8 @@ class EditorSocket(FakeSocket):
         self.seq = 0
         self.engine: Any = None
         self.refuse: str | None = None
+        #: Answer ``audio.devices`` as an engine from before it existed would.
+        self.no_devices = False
         #: Calls sent and not answered yet.
         self.pending = 0
 
@@ -195,6 +210,11 @@ class EditorSocket(FakeSocket):
             self._changed(cid)
         elif method in ("program.get",):
             self._reply(cid, {"scene": self.cfg["program_scene"]})
+        elif method == "audio.devices":
+            if self.no_devices:
+                self._reply(cid, error="no method `audio.devices`")
+            else:
+                self._reply(cid, {"devices": AUDIO_DEVICES})
         elif method == "catalog.get":
             self._reply(cid, {"scenes": [], "units": []})
         else:

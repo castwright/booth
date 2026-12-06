@@ -196,9 +196,27 @@ def _button(text: str, tip: str, slot: Callable[[], Any], name: str = "") -> QPu
 class AddDialog(QDialog):
     """Put an existing source or scene in the scene, or make a new source for it."""
 
-    def __init__(self, cfg: Config, scene: Scene, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        cfg: Config,
+        scene: Scene,
+        parent: QWidget | None = None,
+        load_devices: Callable[[Callable[[list[dict[str, Any]]], None]], None] | None = None,
+    ) -> None:
+        """``load_devices(done)`` asks the engine what audio it can capture and calls ``done``
+        with the list; without it, the audio picker offers System audio and typing a node."""
         super().__init__(parent)
         self.setWindowTitle("Add to the scene")
+        self._load_devices = load_devices
+        self.devices: list[dict[str, Any]] = []
+        self._devices_asked = False
+        #: Which source already captures each node, so the picker can say so.
+        self.used_by = {
+            s["node"]: s.get("name") or s["id"]
+            for s in cfg.get("sources", [])
+            if s.get("kind") == "pipewire-audio" and s.get("node")
+        }
+        self.setMinimumWidth(560)
         self.choice: tuple[str, Any] | None = None
         col = QVBoxLayout(self)
 
@@ -257,6 +275,17 @@ class AddDialog(QDialog):
                 w = QSpinBox()
                 w.setRange(0, 100_000)
                 w.setValue(int(f.value))
+            elif f.type == "audio-device":
+                w = QComboBox()
+                w.setEditable(True)
+                w.setSizeAdjustPolicy(
+                    QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+                )
+                w.setMinimumContentsLength(40)
+                w.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+                w.lineEdit().setPlaceholderText("Pick a device, or type a PipeWire node name")
+                self._fill_devices(w)
+                self._ask_devices()
             else:
                 w = QLineEdit(str(f.value))
                 if f.type == "color":
@@ -265,10 +294,57 @@ class AddDialog(QDialog):
             self.fields.addRow(f.label, w)
             self.inputs[f.key] = w
 
+    def _ask_devices(self) -> None:
+        if self._devices_asked or self._load_devices is None:
+            return
+        self._devices_asked = True
+
+        def got(devices: list[dict[str, Any]]) -> None:
+            self.devices = [d for d in devices if isinstance(d, dict) and d.get("node")]
+            w = self.inputs.get("node")
+            if isinstance(w, QComboBox):
+                self._fill_devices(w)
+
+        self._load_devices(got)
+
+    def _fill_devices(self, w: QComboBox) -> None:
+        """System audio first, then inputs, then outputs. Keeps what's picked or typed."""
+        keep = self._combo_value(w) if w.count() else ops.SYSTEM_AUDIO
+        w.clear()
+        devices = self.devices or [
+            {"kind": "system", "node": ops.SYSTEM_AUDIO, "name": "System audio"}
+        ]
+        last_kind = None
+        for d in devices:
+            if last_kind is not None and d.get("kind") != last_kind:
+                w.insertSeparator(w.count())
+            last_kind = d.get("kind")
+            label = ops.device_label(d)
+            if d["node"] in self.used_by:
+                label += f" · already the source {self.used_by[d['node']]}"
+            w.addItem(label, d["node"])
+        i = w.findData(keep)
+        if i >= 0:
+            w.setCurrentIndex(i)
+        else:
+            w.setEditText(keep)
+        # Show a long label from its start, not its end.
+        w.lineEdit().setCursorPosition(0)
+
+    @staticmethod
+    def _combo_value(w: QComboBox) -> str:
+        """The picked device's node, or what was typed."""
+        i = w.currentIndex()
+        if i >= 0 and w.itemText(i) == w.currentText() and w.itemData(i):
+            return str(w.itemData(i))
+        return w.currentText().strip()
+
     def values(self) -> dict[str, Any]:
         out: dict[str, Any] = {}
         for k, w in self.inputs.items():
-            if isinstance(w, QCheckBox):
+            if isinstance(w, QComboBox):
+                out[k] = self._combo_value(w)
+            elif isinstance(w, QCheckBox):
                 out[k] = w.isChecked()
             elif isinstance(w, QSpinBox):
                 out[k] = w.value()
@@ -283,8 +359,12 @@ class AddDialog(QDialog):
 
     def _create(self) -> None:
         kind = self.kind.currentData()
-        name = self.name.text().strip() or ops.NEW_SOURCE_KINDS[kind].label
-        self.choice = ("new", (kind, name, self.values()))
+        values = self.values()
+        name = self.name.text().strip()
+        if not name and kind == "pipewire-audio":
+            name = ops.device_name(values.get("node", ""), self.devices)
+        name = name or ops.NEW_SOURCE_KINDS[kind].label
+        self.choice = ("new", (kind, name, values))
         self.accept()
 
 
@@ -927,7 +1007,7 @@ class SceneEditor(QWidget):
         cfg, s = self.cfg, self.scene()
         if cfg is None or s is None:
             return
-        d = AddDialog(cfg, s, self)
+        d = AddDialog(cfg, s, self, load_devices=self.load_audio_devices)
         if d.exec() != QDialog.DialogCode.Accepted or d.choice is None:
             return
         what, value = d.choice
@@ -935,6 +1015,18 @@ class SceneEditor(QWidget):
             self.add_existing(value)
         else:
             self.create_source(*value)
+
+    def load_audio_devices(self, done: Callable[[list[dict[str, Any]]], None]) -> None:
+        """What the engine can capture, for the Add dialog's audio picker. An engine without
+        ``audio.devices`` leaves the picker at System audio and typing a node."""
+        if self.engine is None or not self.is_open:
+            return
+
+        def got(r: Any) -> None:
+            devices = r.get("devices") if isinstance(r, dict) else None
+            done(devices if isinstance(devices, list) else [])
+
+        self.engine.call("audio.devices", ok=got, err=lambda _msg: done([]))
 
     def add_existing(self, value: str) -> None:
         """``source:<id>`` or ``scene:<id>`` on top of this scene."""

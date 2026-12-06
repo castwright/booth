@@ -231,3 +231,16 @@ def test_it_survives_an_engine_restart(qtbot, fast_retry):
     assert e.state["profile"] == "show"
     e.stop()
     again.shut()
+
+
+def test_an_edit_rereads_the_mixer_strips(qtbot):
+    e, sockets, changes = opened(qtbot)
+    send = lambda m: sockets.last.textMessageReceived.emit(json.dumps(m))  # noqa: E731
+    send(HELLO)
+    send({"event": "scene.edited", "data": {"state": {"seq": 2}}})
+    calls = {json.loads(m)["method"]: json.loads(m)["id"] for m in sockets.last.sent}
+    assert "audio.get" in calls
+    strips = [{"source": "system", "volume": 1.0}, {"source": "tuner", "volume": 1.0}]
+    send({"id": calls["audio.get"], "result": {"strips": strips}})
+    assert [s["source"] for s in e.state["audio"]["strips"]] == ["system", "tuner"]
+    assert changes[-1] == "audio"
