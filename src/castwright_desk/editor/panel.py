@@ -1086,22 +1086,27 @@ class SceneEditor(QWidget):
         else:
             self.create_source(*value)
 
-    def show_overlay(self) -> None:
-        """The Overlay picker (desk#42): one of the engine's overlay pages as a browser source."""
-        if self.engine is None or not self.is_open or self.scene() is None:
+    def show_overlay(self, select: tuple[str, dict[str, Any]] | None = None) -> None:
+        """The Overlay picker (desk#42): one of the engine's overlay pages as a browser source.
+        ``select`` opens it on that page and options (the totals panel's goals, desk#27).
+        With no scene open it still opens, for Copy URL, with Add turned off."""
+        if self.engine is None:
             return
-        d = self.overlay_dialog()
+        can_add = self.is_open and self.scene() is not None
+        if select is None and not can_add:
+            return
+        d = self.overlay_dialog(select=select, can_add=can_add)
         accepted = d.exec() == QDialog.DialogCode.Accepted
         choice = d.choice
         d.deleteLater()
-        if accepted and choice is not None:
+        if accepted and choice is not None and self.is_open and self.scene() is not None:
             self.add_overlay(*choice)
 
-    def overlay_dialog(self) -> OverlayDialog:
+    def overlay_dialog(self, **kw: Any) -> OverlayDialog:
         assert self.engine is not None
         if self.overlay_tokens is None or self.overlay_tokens.engine is not self.engine:
             self.overlay_tokens = OverlayTokens(self.engine)
-        return OverlayDialog(self.engine, self.overlay_tokens, self)
+        return OverlayDialog(self.engine, self.overlay_tokens, self, **kw)
 
     def add_overlay(self, name: str, values: dict[str, Any]) -> None:
         """A browser source on the overlay page's URL, on top of this scene."""

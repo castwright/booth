@@ -482,3 +482,31 @@ def test_no_token_anywhere_leaves_add_and_copy_off(qtbot, engine, tmp_path):
     assert d.url() is None
     assert not d.add_btn.isEnabled() and not d.copy_btn.isEnabled()
     assert "castwright-engine overlay-token" in every_text(d)
+
+
+def test_it_can_open_on_a_page_with_values_and_copy_only(qtbot, engine, tmp_path):
+    # The totals panel's goals (desk#27) open it on their bar, maybe with no scene to add to.
+    FakePreview.made, FakePreview.dropped = [], []
+    tokens = ov.OverlayTokens(engine, FakeKeyring(), env={}, home=tmp_path)
+    d = ov.OverlayDialog(
+        engine,
+        tokens,
+        preview_factory=FakePreview,
+        drop=FakePreview.dropped.append,
+        select=("ticker", {"speed": 120, "nope": 1}),
+        can_add=False,
+    )
+    qtbot.addWidget(d)
+    qtbot.waitUntil(lambda: bool(d.pages and d.token))
+    assert d.page().name == "ticker"
+    assert d.inputs["speed"].value() == 120
+    assert ("speed", "120") in opts(d.url())
+    d.check()
+    qtbot.waitUntil(lambda: d.problem is not None)
+    # The fake server has no ticker page: the check complains, so try Copy's state on its own.
+    d.problem = ""
+    d._refresh_buttons()
+    assert d.copy_btn.isEnabled()
+    assert not d.add_btn.isEnabled()
+    assert "scene editor" in d.add_btn.toolTip()
+    d.reject()
