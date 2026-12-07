@@ -3,7 +3,7 @@ import tomllib
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPalette
 
-from castwright_desk.theme import COLORS, builtin_vars, token_var
+from castwright_desk.theme import COLORS, FONTS, ON_STREAM, builtin_vars, token_var
 from castwright_desk.theme_editor import (
     Draft,
     ThemeEditor,
@@ -17,14 +17,17 @@ from castwright_desk.themes_ui import DeskThemes, ThemeDialog
 
 TOKENS = (
     [{"table": "colors", "key": k, "var": f"--cw-{k}"} for k in COLORS]
-    + [{"table": "fonts", "key": k, "var": token_var("fonts", k)} for k in ("ui", "mono")]
+    + [{"table": "fonts", "key": k, "var": token_var("fonts", k)} for k in FONTS]
     + [{"table": "radii", "key": k, "var": token_var("radii", k)} for k in ("panel", "control")]
     + [{"table": "spacing", "key": k, "var": f"--cw-{k}"} for k in ("gap", "pad")]
 )
 
 
-def full(tid, name, *, builtin=False, base="dark", css=None):
-    """A `themes.get` answer, like the engine's: every value, its base's where it's silent."""
+def full(tid, name, *, builtin=False, base="dark", css=None, own=None):
+    """A `themes.get` answer, like the engine's: every value, its base's where it's silent.
+    `own` is what the file sets itself (the built-ins set everything)."""
+    vars_ = builtin_vars(base)
+    vars_.update(own or {})
     return {
         "id": tid,
         "name": name,
@@ -37,7 +40,8 @@ def full(tid, name, *, builtin=False, base="dark", css=None):
         "problems": [],
         "source": f'name = "{name}"\n',
         "tokens": TOKENS,
-        "vars": builtin_vars(base),
+        "vars": vars_,
+        "own": builtin_vars(base) if builtin else dict(own or {}),
         "css": css,
         "stylesheet": ":root { color-scheme: dark; }",
     }
@@ -267,3 +271,44 @@ def test_the_picker_notes_that_extra_css_is_ignored(qtbot, qapp, settings):
     qtbot.addWidget(d)
     d.list.setCurrentRow(1)
     assert "desk ignores it" in d.note.text()
+
+
+def test_the_on_stream_tokens_have_their_own_group_with_colour_wells(qtbot, qapp, settings):
+    from castwright_desk.theme_editor import ColorField
+
+    _, ed = editor_for(qtbot, qapp, settings, FakeEngine())
+    assert list(ed.groups) == ["Colours", "Fonts", "Corners", "Spacing", "On stream"]
+    on_stream = ed.groups["On stream"]
+    for table, key in ON_STREAM:
+        w = ed.fields[(table, key)]
+        assert on_stream.isAncestorOf(w), key
+        assert isinstance(w, ColorField) == (table == "colors"), key
+    assert not ed.groups["Colours"].isAncestorOf(ed.fields[("colors", "twitch")])
+    twitch = ed.fields[("colors", "twitch")]
+    assert twitch.color().name() == "#9146ff"
+    twitch.set_color(QColor("#00ff00"))
+    assert ed.draft.tokens["colors"]["twitch"] == "#00ff00"
+    assert 'twitch = "#00ff00"' in ed.text()
+
+
+def test_a_copy_leaves_the_overlay_font_following_ui(qtbot, qapp, settings):
+    e = FakeEngine()
+    _, ed = editor_for(qtbot, qapp, settings, e)
+    raw = tomllib.loads(ed.text())
+    assert "overlay" not in raw["fonts"]
+    assert raw["colors"]["overlay-bg"] == builtin_vars("dark")["--cw-overlay-bg"]
+    assert ed.fields[("fonts", "overlay")].placeholderText() == "the ui font"
+    # A user theme that never set it leaves it out too, even where it differs from `ui`.
+    t = full("old", "Old", own={"--cw-font": '"Comic Neue", cursive'})
+    t["vars"]["--cw-font-overlay"] = '"Comic Neue", cursive'
+    assert draft_from(t, copy=True).tokens["fonts"]["overlay"] == ""
+
+
+def test_an_overlay_font_of_its_own_is_kept_and_a_typed_one_saved(qtbot, qapp, settings):
+    t = full("bold", "Bold", own={"--cw-font-overlay": '"Bebas Neue", sans-serif'})
+    assert draft_from(t, copy=True).tokens["fonts"]["overlay"] == "Bebas Neue, sans-serif"
+    _, ed = editor_for(qtbot, qapp, settings, FakeEngine())
+    f = ed.fields[("fonts", "overlay")]
+    f.setText("Oswald, sans-serif")
+    f.textEdited.emit("Oswald, sans-serif")
+    assert tomllib.loads(ed.text())["fonts"]["overlay"] == ["Oswald", "sans-serif"]

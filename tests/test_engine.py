@@ -244,3 +244,21 @@ def test_an_edit_rereads_the_mixer_strips(qtbot):
     send({"id": calls["audio.get"], "result": {"strips": strips}})
     assert [s["source"] for s in e.state["audio"]["strips"]] == ["system", "tuner"]
     assert changes[-1] == "audio"
+
+
+def test_the_active_theme_comes_from_the_engine_and_follows_its_event(qtbot):
+    e, sockets, changes = opened(qtbot)
+    sockets.last.textMessageReceived.emit(json.dumps(HELLO))
+    asked = [json.loads(m) for m in sockets.last.sent]
+    call = next(m for m in asked if m["method"] == "themes.active")
+    assert e.state["active_theme"] is None
+    reply = {"id": call["id"], "result": {"id": "dark"}}
+    sockets.last.textMessageReceived.emit(json.dumps(reply))
+    assert e.state["active_theme"] == "dark"
+    assert changes[-1] == "active_theme"
+    event = {"event": "themes.active", "data": {"id": "midnight"}}
+    sockets.last.textMessageReceived.emit(json.dumps(event))
+    assert e.state["active_theme"] == "midnight"
+    n = len(changes)
+    sockets.last.textMessageReceived.emit(json.dumps(event))
+    assert len(changes) == n, "the same id again changes nothing"

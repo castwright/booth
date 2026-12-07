@@ -1,9 +1,13 @@
-"""Picking, importing and exporting themes (castwright/desk#7).
+"""Picking, importing and exporting themes (castwright/desk#7), and the one worn on stream
+(castwright/desk#39).
 
 The kept theme is remembered in the desk's settings as the engine's stylesheet for it, so
 the desk opens themed before it connects. While connected, the list comes from the engine
 (`themes.list`), and every theme brought in goes through the engine's checker
 (`themes.check`) before it's previewed or installed (`themes.install`).
+
+The desk's own theme and the active theme are separate: the desk keeps its own look, and
+`themes.use` sets the theme overlays wear on stream for every client (`themes.active`).
 """
 
 from __future__ import annotations
@@ -37,6 +41,9 @@ EXTENSION = ".cwtheme.toml"
 MAX_FILE = 64 * 1024
 
 DEFAULT = "dark"
+
+#: After the active theme's name in the picker.
+ON_STREAM_MARK = " · on stream"
 
 
 def theme_id(source: str) -> str:
@@ -127,6 +134,15 @@ class ThemeDialog(QDialog):
         self._choice: tuple[str, str | None] | None = None
         self.editor: QDialog | None = None
         self._net = QNetworkAccessManager(self)
+        #: The theme overlays wear on stream (`themes.active`), or None if it isn't known.
+        self.active: str | None = None
+        if engine is not None:
+            state = getattr(engine, "state", None)
+            if isinstance(state, dict):
+                self.active = state.get("active_theme")
+            changed = getattr(engine, "changed", None)
+            if changed is not None:
+                changed.connect(self._engine_changed)
 
         self.list = QListWidget()
         self.list.currentItemChanged.connect(self._picked)
@@ -144,6 +160,12 @@ class ThemeDialog(QDialog):
         self.edit_copy.clicked.connect(lambda: self.edit(copy=True))
         self.edit_own = QPushButton("Edit…")
         self.edit_own.clicked.connect(lambda: self.edit(copy=False))
+        self.on_stream = QPushButton("Use on stream")
+        self.on_stream.setToolTip(
+            "Make this the theme overlays wear on stream. The desk keeps its own theme."
+        )
+        self.on_stream.setEnabled(False)
+        self.on_stream.clicked.connect(self.use_on_stream)
         self.use = QPushButton("Use this theme")
         self.use.setProperty("cwRole", "accent")
         self.use.setDefault(True)
@@ -156,6 +178,7 @@ class ThemeDialog(QDialog):
             tools.addWidget(b)
         tools.addStretch(1)
         actions = QHBoxLayout()
+        actions.addWidget(self.on_stream)
         actions.addStretch(1)
         actions.addWidget(cancel)
         actions.addWidget(self.use)
@@ -191,33 +214,82 @@ class ThemeDialog(QDialog):
     def reload(self, select: str | None = None) -> None:
         self.engine.call(
             "themes.list",
-            ok=lambda r: self.fill((r or {}).get("themes", []), select),
+            ok=lambda r: self.fill((r or {}).get("themes", []), select, (r or {}).get("active")),
             err=lambda e: self.say(f"Couldn't list the engine's themes: {e}"),
         )
 
-    def fill(self, listing: list[dict[str, Any]], select: str | None = None) -> None:
+    def fill(
+        self,
+        listing: list[dict[str, Any]],
+        select: str | None = None,
+        active: str | None = None,
+    ) -> None:
+        if isinstance(active, str):
+            self.active = active
         self.list.blockSignals(True)
         self.list.clear()
         want = select or self.themes.kept_id
         current = None
         for t in listing:
-            label = t.get("name") or t["id"]
-            if t.get("author"):
-                label += f" — {t['author']}"
-            item = QListWidgetItem(label)
+            item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, t)
             if not t.get("valid", True):
                 problems = t.get("problems") or []
-                n = len(problems)
-                item.setText(f"{label} (can't be used: {n} problem{'s' if n != 1 else ''})")
                 item.setToolTip("\n".join(problems))
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEnabled)
             self.list.addItem(item)
             if t["id"] == want:
                 current = item
+        self._label_all()
         self.list.blockSignals(False)
         if current is not None:
             self.list.setCurrentItem(current)
+
+    def _label_all(self) -> None:
+        for i in range(self.list.count()):
+            item = self.list.item(i)
+            t = item.data(Qt.ItemDataRole.UserRole)
+            label = t.get("name") or t["id"]
+            if t.get("author"):
+                label += f" — {t['author']}"
+            if not t.get("valid", True):
+                n = len(t.get("problems") or [])
+                label += f" (can't be used: {n} problem{'s' if n != 1 else ''})"
+            if t["id"] == self.active:
+                label += ON_STREAM_MARK
+            item.setText(label)
+        self._update_on_stream()
+
+    def _update_on_stream(self) -> None:
+        item = self.list.currentItem()
+        t = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        self.on_stream.setEnabled(
+            self.connected
+            # An engine from before the active theme never says which one it is.
+            and self.active is not None
+            and t is not None
+            and t.get("valid", True)
+            and t["id"] != self.active
+        )
+
+    def _engine_changed(self, change: str) -> None:
+        if change == "active_theme":
+            self.active = self.engine.state.get("active_theme")
+            self._label_all()
+
+    def use_on_stream(self) -> None:
+        """Makes the selected theme the one overlays wear (`themes.use`), for every client."""
+        item = self.list.currentItem()
+        if item is None or not self.connected:
+            return
+        tid = item.data(Qt.ItemDataRole.UserRole)["id"]
+
+        def done(r: Any) -> None:
+            self.active = r.get("id", tid) if isinstance(r, dict) else tid
+            self._label_all()
+            self.say(f"Overlays now wear “{self.active}”.")
+
+        self.engine.call("themes.use", {"id": tid}, ok=done, err=self.say)
 
     def _picked(self, item: QListWidgetItem | None, _prev: Any = None) -> None:
         if item is None:
@@ -227,6 +299,7 @@ class ThemeDialog(QDialog):
         self.say(t.get("description") or "")
         self.edit_own.setEnabled(self.connected and t.get("valid", True) and not t.get("builtin"))
         self.edit_copy.setEnabled(self.connected and t.get("valid", True))
+        self._update_on_stream()
         if not self.connected:
             self._choice = (tid, None)
             self.themes.preview(tid, None)

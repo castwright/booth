@@ -67,6 +67,9 @@ def empty_state() -> dict[str, Any]:
         "stream": empty_stream(),
         # Those counts by key (`viewers.twitch`: 123), from `data.watch`.
         "counts": {},
+        # The active theme's id: the one overlays wear on stream. None until an engine that
+        # has one answers.
+        "active_theme": None,
     }
 
 
@@ -96,8 +99,8 @@ class Engine(QObject):
     ``changed`` says what changed, so panels only redraw what they show: ``phase``, ``all``,
     ``program``, ``live``, ``preflight``, ``audio``, ``meters``, ``status``, ``profile``,
     ``layout``, ``edited``, ``themes``, ``stream`` (stream events or their ticks),
-    ``totals`` (the stream's totals and leaderboards) or ``counts`` (viewers, subscribers and
-    followers).
+    ``totals`` (the stream's totals and leaderboards), ``counts`` (viewers, subscribers and
+    followers) or ``active_theme`` (the theme overlays wear on stream).
     """
 
     changed = Signal(str)
@@ -363,6 +366,8 @@ class Engine(QObject):
             self.call("data.watch", {"keys": list(COUNT_KEYS)}, ok=self._take_counts)
             # Older engines have no stats: they answer with an error, and `stats` stays None.
             self.call("stats.get", ok=self._take_stats)
+            # Older engines have no active theme either.
+            self.call("themes.active", ok=self._take_active_theme)
             self.changed.emit("all")
         elif event == "program.scene":
             if s["program"] is not None:
@@ -399,6 +404,8 @@ class Engine(QObject):
                 self.changed.emit("profile")
         elif event == "themes.changed":
             self.changed.emit("themes")
+        elif event == "themes.active":
+            self._take_active_theme(d)
         elif event == "profile.layout":
             s["layout_changed"] = d.get("profile")
             self.changed.emit("layout")
@@ -428,6 +435,12 @@ class Engine(QObject):
                 self._fetch_events({})
                 self.changed.emit("stream")
             self.changed.emit("totals")
+
+    def _take_active_theme(self, result: Any) -> None:
+        tid = result.get("id") if isinstance(result, dict) else None
+        if isinstance(tid, str) and tid != self.state["active_theme"]:
+            self.state["active_theme"] = tid
+            self.changed.emit("active_theme")
 
     def _take_stats(self, result: Any) -> None:
         if isinstance(result, dict):
