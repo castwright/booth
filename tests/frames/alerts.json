@@ -1,0 +1,260 @@
+{
+ "source": "castwright/castwright@74c33bd, crates/castwright-api/tests/alerts.rs (a recording test added locally, not committed): the frames a desk socket got, in order, minus status, stats, data.changed and stream.totals. Alerts: pause, two follows wait, resume, skip, replay of the first (queued behind the second), a replay of a kind that's off (409) and of a missing id (404), skip.",
+ "hello_alerts": {
+  "current": null,
+  "paused": false,
+  "queued": 0
+ },
+ "frames": [
+  {
+   "data": {
+    "current": null,
+    "paused": true,
+    "queued": 0
+   },
+   "event": "stream.alerts"
+  },
+  {
+   "data": {
+    "at": "2026-12-07T07:33:04Z",
+    "id": 1,
+    "kind": "follow",
+    "message": "hi from Ada",
+    "platform": "external",
+    "platform_id": "f-Ada",
+    "user": {
+     "display": "Ada",
+     "id": "Ada"
+    }
+   },
+   "event": "stream.event"
+  },
+  {
+   "data": {
+    "current": null,
+    "paused": true,
+    "queued": 1
+   },
+   "event": "stream.alerts"
+  },
+  {
+   "data": {
+    "at": "2026-12-07T07:33:04Z",
+    "id": 2,
+    "kind": "follow",
+    "message": "hi from Bo",
+    "platform": "external",
+    "platform_id": "f-Bo",
+    "user": {
+     "display": "Bo",
+     "id": "Bo"
+    }
+   },
+   "event": "stream.event"
+  },
+  {
+   "data": {
+    "current": null,
+    "paused": true,
+    "queued": 2
+   },
+   "event": "stream.alerts"
+  },
+  {
+   "data": {
+    "current": {
+     "duration_ms": 1000,
+     "id": 1,
+     "kind": "follow",
+     "message": "hi from Ada",
+     "platform": "external",
+     "remaining_ms": 999,
+     "replay": false,
+     "seq": 1,
+     "sound": "/overlays/sounds/follow",
+     "test": false,
+     "text": "Ada followed",
+     "user": "Ada",
+     "volume": 1.0
+    },
+    "paused": false,
+    "queued": 1
+   },
+   "event": "stream.alerts"
+  },
+  {
+   "data": {
+    "current": null,
+    "paused": false,
+    "queued": 1
+   },
+   "event": "stream.alerts"
+  },
+  {
+   "data": {
+    "current": {
+     "duration_ms": 1000,
+     "id": 2,
+     "kind": "follow",
+     "message": "hi from Bo",
+     "platform": "external",
+     "remaining_ms": 999,
+     "replay": false,
+     "seq": 2,
+     "sound": "/overlays/sounds/follow",
+     "test": false,
+     "text": "Bo followed",
+     "user": "Bo",
+     "volume": 1.0
+    },
+    "paused": false,
+    "queued": 0
+   },
+   "event": "stream.alerts"
+  },
+  {
+   "data": {
+    "current": {
+     "duration_ms": 1000,
+     "id": 2,
+     "kind": "follow",
+     "message": "hi from Bo",
+     "platform": "external",
+     "remaining_ms": 754,
+     "replay": false,
+     "seq": 2,
+     "sound": "/overlays/sounds/follow",
+     "test": false,
+     "text": "Bo followed",
+     "user": "Bo",
+     "volume": 1.0
+    },
+    "paused": false,
+    "queued": 1
+   },
+   "event": "stream.alerts"
+  },
+  {
+   "data": {
+    "current": null,
+    "paused": false,
+    "queued": 1
+   },
+   "event": "stream.alerts"
+  },
+  {
+   "data": {
+    "current": {
+     "duration_ms": 1000,
+     "id": 1,
+     "kind": "follow",
+     "message": "hi from Ada",
+     "platform": "external",
+     "remaining_ms": 999,
+     "replay": true,
+     "seq": 3,
+     "sound": "/overlays/sounds/follow",
+     "test": false,
+     "text": "Ada followed",
+     "user": "Ada",
+     "volume": 1.0
+    },
+    "paused": false,
+    "queued": 0
+   },
+   "event": "stream.alerts"
+  }
+ ],
+ "replies": {
+  "pause": {
+   "id": 1,
+   "result": {
+    "current": null,
+    "paused": true,
+    "queued": 0
+   }
+  },
+  "read": {
+   "id": 2,
+   "result": {
+    "current": null,
+    "paused": true,
+    "queued": 2
+   }
+  },
+  "replay": {
+   "id": 5,
+   "result": {
+    "current": {
+     "duration_ms": 1000,
+     "id": 2,
+     "kind": "follow",
+     "message": "hi from Bo",
+     "platform": "external",
+     "remaining_ms": 754,
+     "replay": false,
+     "seq": 2,
+     "sound": "/overlays/sounds/follow",
+     "test": false,
+     "text": "Bo followed",
+     "user": "Bo",
+     "volume": 1.0
+    },
+    "paused": false,
+    "queued": 1
+   }
+  },
+  "replay_missing": {
+   "error": {
+    "code": 404,
+    "message": "no event 9999 in this stream"
+   },
+   "id": 7
+  },
+  "replay_off": {
+   "error": {
+    "code": 409,
+    "message": "`sub` alerts are off: turn the kind on under [alerts.kinds.sub]"
+   },
+   "id": 6
+  },
+  "resume": {
+   "id": 3,
+   "result": {
+    "current": {
+     "duration_ms": 1000,
+     "id": 1,
+     "kind": "follow",
+     "message": "hi from Ada",
+     "platform": "external",
+     "remaining_ms": 999,
+     "replay": false,
+     "seq": 1,
+     "sound": "/overlays/sounds/follow",
+     "test": false,
+     "text": "Ada followed",
+     "user": "Ada",
+     "volume": 1.0
+    },
+    "paused": false,
+    "queued": 1
+   }
+  },
+  "skip": {
+   "id": 4,
+   "result": {
+    "current": null,
+    "paused": false,
+    "queued": 1
+   }
+  },
+  "skip2": {
+   "id": 8,
+   "result": {
+    "current": null,
+    "paused": false,
+    "queued": 1
+   }
+  }
+ }
+}

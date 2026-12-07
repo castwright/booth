@@ -5,6 +5,11 @@ Each row has a tick box, the platform, the kind, the name, how much, and the tim
 viewer's message on a second line cut to fit (the desk is off air, so it's shown here). A click
 or Space ticks a row off or back on. Ticks go through ``stream-events.ack``, so the tablet and
 the Stream Deck see them too. The filters are remembered on this desk.
+
+A gift's recipients fold under the gift's row (desk#44), and a hype train's end updates its
+start's row. Over the list, the alert strip holds and lets go of the engine's alert queue, skips
+the alert on screen, and replays the selected row's alert (desk#45). The queue lives in the
+engine, so every desk shows the same.
 """
 
 from __future__ import annotations
@@ -13,11 +18,21 @@ from datetime import datetime
 from typing import Any
 
 from PySide6.QtCore import QModelIndex, QPointF, QRect, QRectF, QSettings, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QKeyEvent, QPainter, QPainterPath, QPen
+from PySide6.QtGui import (
+    QColor,
+    QContextMenuEvent,
+    QFont,
+    QFontMetrics,
+    QKeyEvent,
+    QPainter,
+    QPainterPath,
+    QPen,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -136,6 +151,71 @@ def fold_hype_trains(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         start["ids"].append(e.get("id"))
         start["ack"] = bool(start.get("ack")) and bool(e.get("ack"))
     return rows
+
+
+#: Gift kinds whose rows take their recipients.
+GIFT_KINDS = frozenset({"gift", "member_gift"})
+#: How many recipients a gift row names before ``…``; the tooltip has them all.
+RECIPIENTS_SHOWN = 3
+
+
+def fold_gifts(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Folds gift recipients (``gift_of``) into their gift's row as ``recipients``, oldest
+    first. A recipient whose gift isn't in the list (hidden, or older than what this desk has)
+    keeps its own row. Order doesn't matter: a recipient can come before its gift."""
+    gifts = {r.get("id"): r for r in rows if r.get("kind") in GIFT_KINDS}
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        gift = gifts.get(r.get("gift_of")) if r.get("gift_of") is not None else None
+        if gift is not None and gift is not r:
+            gift.setdefault("recipients", []).append(r)
+        else:
+            out.append(r)
+    return out
+
+
+def fold(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The rows to show, oldest first: hype trains and gift recipients folded."""
+    return fold_gifts(fold_hype_trains(events))
+
+
+def recipients_line(event: dict[str, Any], shown: int = RECIPIENTS_SHOWN) -> str:
+    """``→ alice, bob, …`` for a gift row with recipients; empty without."""
+    names = [who(r) for r in event.get("recipients") or []]
+    if not names:
+        return ""
+    more = ", …" if len(names) > shown else ""
+    return "→ " + ", ".join(names[:shown]) + more
+
+
+def recipients_tip(event: dict[str, Any]) -> str:
+    """Every recipient, for the tooltip: ``To alice, bob and cy (3 of 5 arrived)``."""
+    names = [who(r) for r in event.get("recipients") or []]
+    if not names:
+        return ""
+    listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+    count = (event.get("amount") or {}).get("count") or 0
+    tail = f" ({len(names)} of {count:,} arrived)" if count > len(names) else ""
+    return f"To {listed}{tail}"
+
+
+def alert_line(alerts: dict[str, Any] | None) -> str:
+    """What the alert strip says: the queue's state in a few words."""
+    if not alerts:
+        return ""
+    queued = alerts.get("queued") or 0
+    waiting = f"{queued} waiting" if queued else "none waiting"
+    current = alerts.get("current")
+    if alerts.get("paused"):
+        head = "Alerts paused"
+        if current:
+            head += ", finishing this one"
+        return f"{head} · {waiting}"
+    if current:
+        text = current.get("text") or current.get("user") or current.get("kind") or ""
+        tag = " (replay)" if current.get("replay") else ""
+        return f"On screen: {text}{tag} · {waiting}"
+    return f"Alerts on · {waiting}"
 
 
 def matches(event: dict[str, Any], kind: str, platform: str, unticked: bool) -> bool:
@@ -262,6 +342,9 @@ class RowDelegate(QStyledItemDelegate):
         # The name, then what they did.
         name = who(e)
         did = what(e)
+        to = recipients_line(e)
+        if to:
+            did += " " + to
         avail = max(0, int(right - x))
         p.setFont(bold)
         name_text = bfm.elidedText(name, Qt.TextElideMode.ElideRight, avail)
@@ -306,6 +389,8 @@ class EventList(QListWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.tick = lambda _event: None
+        self.replay = lambda _event: None
+        self.can_replay = lambda: False
         self.setObjectName("hitlist-rows")
         self.setItemDelegate(RowDelegate(self))
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -320,11 +405,34 @@ class EventList(QListWidget):
         if event.key() == Qt.Key.Key_Space and item is not None:
             self.tick(item.data(EVENT_ROLE))
             return
+        if event.key() == Qt.Key.Key_R and item is not None and self.can_replay():
+            self.replay(item.data(EVENT_ROLE))
+            return
         super().keyPressEvent(event)
+
+    def row_menu(self, item: QListWidgetItem) -> QMenu:
+        """A row's menu: tick it, or play its alert again."""
+        e = item.data(EVENT_ROLE) or {}
+        menu = QMenu(self)
+        tick = menu.addAction("Untick" if e.get("ack") else "Tick off")
+        tick.triggered.connect(lambda _=False: self.tick(e))
+        replay = menu.addAction("Replay alert")
+        replay.setObjectName("hitlist-replay-row")
+        replay.setShortcut("R")
+        replay.setEnabled(self.can_replay())
+        replay.triggered.connect(lambda _=False: self.replay(e))
+        return menu
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        item = self.itemAt(event.pos())
+        if item is None:
+            return
+        self.setCurrentItem(item)
+        self.row_menu(item).exec(event.globalPos())
 
 
 class HitListPanel(PanelWidget):
-    redraw_on = ("stream",)
+    redraw_on = ("stream", "alerts")
 
     def __init__(self, settings: QSettings | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -364,6 +472,39 @@ class HitListPanel(PanelWidget):
         bar.addWidget(self.unticked)
         bar.addWidget(self.test)
 
+        # The alert strip: the engine's queue, the same on every desk.
+        self.alert_strip = QFrame()
+        self.alert_strip.setObjectName("hitlist-alerts")
+        self.alert_state = QLabel()
+        self.alert_state.setObjectName("hitlist-alerts-state")
+        self.alert_state.setMinimumWidth(40)
+        self.pause = QToolButton()
+        self.pause.setObjectName("hitlist-alerts-pause")
+        self.pause.setCheckable(True)
+        self.pause.setToolTip(
+            "Hold new alerts back. The one on screen finishes. Every desk sees this."
+        )
+        self.pause.clicked.connect(self.set_paused)
+        self.skip = QToolButton()
+        self.skip.setObjectName("hitlist-alerts-skip")
+        self.skip.setText("Skip")
+        self.skip.setToolTip("End the alert on screen now")
+        self.skip.clicked.connect(self.skip_alert)
+        self.replay = QToolButton()
+        self.replay.setObjectName("hitlist-alerts-replay")
+        self.replay.setText("Replay")
+        self.replay.setToolTip(
+            "Play the selected row's alert again (R, or right-click a row). Never counted twice."
+        )
+        self.replay.clicked.connect(lambda: self.replay_row(self._current_row()))
+        strip = QHBoxLayout(self.alert_strip)
+        strip.setContentsMargins(6, 3, 3, 3)
+        strip.setSpacing(4)
+        strip.addWidget(self.alert_state, 1)
+        strip.addWidget(self.replay)
+        strip.addWidget(self.skip)
+        strip.addWidget(self.pause)
+
         self.count = QLabel()
         self.count.setObjectName("hitlist-count")
         f = QFont(self.count.font())
@@ -375,11 +516,15 @@ class HitListPanel(PanelWidget):
         self.error.hide()
         self.list = EventList()
         self.list.tick = self.toggle
+        self.list.replay = self.replay_row
+        self.list.can_replay = self._can_replay
+        self.list.currentItemChanged.connect(lambda *_: self._render_alerts())
         self.empty = muted_label()
         self.empty.setObjectName("hitlist-empty")
 
         col = self.column(self)
         col.addLayout(bar)
+        col.addWidget(self.alert_strip)
         col.addWidget(self.count)
         col.addWidget(self.error)
         col.addWidget(self.list, 1)
@@ -405,7 +550,7 @@ class HitListPanel(PanelWidget):
 
     def shown(self) -> list[dict[str, Any]]:
         """The rows the list shows, newest first."""
-        events = fold_hype_trains((self.state.get("stream") or {}).get("events") or [])
+        events = fold((self.state.get("stream") or {}).get("events") or [])
         kind, platform = self.kind.currentData(), self.platform.currentData()
         unticked = self.unticked.isChecked()
         return [e for e in reversed(events) if matches(e, kind, platform, unticked)]
@@ -413,7 +558,10 @@ class HitListPanel(PanelWidget):
     # ---- drawing ----
 
     def render(self, change: str = "all") -> None:
-        events = fold_hype_trains((self.state.get("stream") or {}).get("events") or [])
+        self._render_alerts()
+        if change == "alerts":
+            return
+        events = fold((self.state.get("stream") or {}).get("events") or [])
         rows = self.shown()
         current = self.list.currentItem()
         current_id = (current.data(EVENT_ROLE) or {}).get("id") if current else None
@@ -427,11 +575,15 @@ class HitListPanel(PanelWidget):
             item.setData(EVENT_ROLE, e)
             name, did = who(e), what(e)
             done = "thanked" if e.get("ack") else "not thanked yet"
-            item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{name} {did}".strip() + f", {done}")
+            to = recipients_tip(e)
+            spoken = f"{name} {did}".strip() + (f", {to}" if to else "")
+            item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{spoken}, {done}")
             tip = f"{name} {did}".strip()
             progress = hype_progress(e)
             if progress:
                 tip += f"\n{progress}"
+            if to:
+                tip += f"\n{to}"
             if e.get("message"):
                 tip += f"\n\n{e['message']}"
             elif e.get("message_removed"):
@@ -458,7 +610,76 @@ class HitListPanel(PanelWidget):
         self.list.setVisible(bool(rows))
         self.test.setEnabled(self.engine is not None and self.engine.is_open)
 
+    def _render_alerts(self) -> None:
+        """The alert strip, from the engine's queue. Hidden for an engine without one."""
+        alerts = self.state.get("alerts")
+        self.alert_strip.setVisible(isinstance(alerts, dict))
+        if not isinstance(alerts, dict):
+            return
+        live = self.engine is not None and self.engine.is_open
+        paused = bool(alerts.get("paused"))
+        self.alert_state.setText(alert_line(alerts))
+        self.alert_state.setToolTip(alert_line(alerts))
+        self.pause.setChecked(paused)
+        self.pause.setText("Resume" if paused else "Pause")
+        self.pause.setEnabled(live)
+        self.skip.setEnabled(live and bool(alerts.get("current")))
+        self.replay.setEnabled(self._can_replay() and self._current_row() is not None)
+        # Paused is the state to notice: the strip turns amber and says so in bold.
+        if paused:
+            self.alert_strip.setStyleSheet(
+                f"#hitlist-alerts {{ background: {color('warning-soft').name()};"
+                f" border: 1px solid {color('warning').name()};"
+                f" border-radius: {current_theme().radius_control}px; }}"
+                f" #hitlist-alerts-state {{ color: {color('warning').name()}; font-weight: bold; }}"
+            )
+        else:
+            self.alert_strip.setStyleSheet(
+                f"#hitlist-alerts {{ border: 1px solid {color('border').name()};"
+                f" border-radius: {current_theme().radius_control}px; }}"
+            )
+
+    def _can_replay(self) -> bool:
+        return (
+            self.engine is not None
+            and self.engine.is_open
+            and isinstance(self.state.get("alerts"), dict)
+        )
+
+    def _current_row(self) -> dict[str, Any] | None:
+        item = self.list.currentItem()
+        return item.data(EVENT_ROLE) if item is not None else None
+
     # ---- actions ----
+
+    def set_paused(self, paused: bool) -> None:
+        if self.engine is None:
+            return
+        self.error.hide()
+        # The button shows the engine's word, not the click, until the reply comes.
+        self.pause.setChecked(not paused)
+        self.engine.alerts(pause=paused, err=self._failed)
+
+    def skip_alert(self) -> None:
+        if self.engine is None:
+            return
+        self.error.hide()
+        self.engine.alerts(skip=True, err=self._failed)
+
+    def replay_row(self, event: dict[str, Any] | None) -> None:
+        """Plays the row's alert again: the engine's alert-only replay, never counted. A
+        folded hype train replays its latest event, a gift row the gift."""
+        if not event or self.engine is None:
+            return
+        self.error.hide()
+        ids = event.get("ids") or [event.get("id")]
+        event_id = ids[-1]
+        if isinstance(event_id, int):
+            self.engine.replay_alert(event_id, err=self._replay_failed)
+
+    def _replay_failed(self, why: str) -> None:
+        self._failed(why)
+        self.error.setText(f"Couldn't replay that: {why}")
 
     def toggle(self, event: dict[str, Any] | None) -> None:
         if not event or self.engine is None:
