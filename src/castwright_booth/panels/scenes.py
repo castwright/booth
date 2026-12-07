@@ -2,13 +2,18 @@
 
 The program scene is marked PGM; the one being switched to is marked until the engine answers.
 The choice of cut or fade is remembered on this booth. Mirrors the Tauri desk's ``ScenesPanel``.
+
+Each button shows a thumbnail of its scene (castwright/booth#62), on program or not, from the
+engine's ``scene.still`` (see :mod:`.stills`). A badge marks a scene whose sources aren't all
+live.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, QSize, Qt
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QButtonGroup,
     QGridLayout,
@@ -16,32 +21,59 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QSizePolicy,
+    QToolButton,
     QWidget,
 )
 
+from ..engine import Engine
 from .base import PanelWidget, color, muted_label, restyle
+from .stills import NEEDS_FULL_TOKEN, Still, ThumbnailFeed, not_live_text, thumb_pixmap
 
 FADE_MS = 300
 #: The narrowest a scene button gets before the grid drops a column.
 TILE_MIN_W = 130
 SETTING = "scenes/transition"
 TRANSITIONS = (("cut", "Cut"), ("fade", "Fade"))
+#: How wide a still the panel asks the engine for (the issue's suggestion), and the tile.
+STILL_W = 160
+THUMB = QSize(TILE_MIN_W - 16, (TILE_MIN_W - 16) * 9 // 16)
 
 
-class SceneButton(QPushButton):
+class SceneButton(QToolButton):
     def __init__(self, scene_id: str) -> None:
         super().__init__()
         self.scene_id = scene_id
+        self.still: Still | None = None
+        self.thumbs = False
+        self._drawn = False
         self.setMinimumHeight(64)
         self.setMinimumWidth(80)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setIconSize(THUMB)
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
 
-    def show_as(self, name: str, pgm: bool, pending: bool) -> None:
+    def show_as(self, name: str, pgm: bool, pending: bool, not_live: str = "") -> None:
         # The tag line is there for every scene, so the buttons line up.
         self.setText(f"{'PGM' if pgm else ''}\n{name}")
-        self.setToolTip(f"{name} (on program)" if pgm else f"Switch to {name}")
+        tip = f"{name} (on program)" if pgm else f"Switch to {name}"
+        self.setToolTip(f"{tip}\n{not_live}" if not_live else tip)
         self.setAccessibleName(name)
+        self.setAccessibleDescription(not_live)
         restyle(self, "danger" if pgm else "accent" if pending else None)
+
+    def show_still(self, still: Still | None, thumbs: bool) -> None:
+        """The scene's thumbnail (an empty frame until one comes); none when ``thumbs`` is off."""
+        if self._drawn and thumbs == self.thumbs and still is self.still:
+            return
+        self._drawn = True
+        self.still, self.thumbs = still, thumbs
+        if not thumbs:
+            self.setIcon(QIcon())
+            self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+            return
+        dpr = self.devicePixelRatioF() or 1.0
+        self.setIcon(QIcon(thumb_pixmap(still, THUMB.width(), THUMB.height(), dpr)))
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
 
 
 class ScenesPanel(PanelWidget):
@@ -82,12 +114,18 @@ class ScenesPanel(PanelWidget):
         self.error.setWordWrap(True)
         self.error.setProperty("cwRole", "danger")
         self.error.hide()
+        self.thumbs_note = muted_label()
+        self.thumbs_note.setObjectName("scenes-thumbs-note")
+        self.thumbs_note.hide()
+        self.feed = ThumbnailFeed(STILL_W, self)
+        self.feed.updated.connect(self._still_updated)
 
         inner = QWidget()
         inner_col = self.column(inner, margins=0)
         inner_col.addWidget(self.grid_host)
         inner_col.addWidget(self.empty)
         inner_col.addWidget(self.error)
+        inner_col.addWidget(self.thumbs_note)
         inner_col.addStretch(1)
 
         col = self.column(self)
@@ -95,6 +133,18 @@ class ScenesPanel(PanelWidget):
         col.addWidget(self.scrolled(inner), 1)
         self._columns = 0
         self.render("all")
+
+    def set_engine(self, engine: Engine | None) -> None:
+        self.feed.set_engine(engine)
+        super().set_engine(engine)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.feed.show()
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        self.feed.hide()
 
     # ---- transition ----
 
@@ -119,10 +169,40 @@ class ScenesPanel(PanelWidget):
                 self.buttons[sid] = b
             self._columns = 0
             self._lay_out()
+        self.feed.set_scenes(scenes)
         on_air = p.get("scene") if p else None
         for sid, b in self.buttons.items():
-            name = self.engine.scene_name(sid) if self.engine else sid
-            b.show_as(name, sid == on_air, sid == self.pending and sid != on_air)
+            self._draw(sid, b, on_air)
+        self.thumbs_note.setText(
+            "Scene thumbnails need the engine's full API token."
+            if self.feed.unavailable == NEEDS_FULL_TOKEN
+            else ""
+        )
+        self.thumbs_note.setVisible(bool(self.thumbs_note.text()))
+
+    def _draw(self, sid: str, b: SceneButton, on_air: str | None) -> None:
+        name = self.engine.scene_name(sid) if self.engine else sid
+        still = self.feed.stills.get(sid)
+        b.show_as(
+            name,
+            sid == on_air,
+            sid == self.pending and sid != on_air,
+            not_live_text(still, self._source_names()),
+        )
+        b.show_still(still, self.feed.available)
+
+    def _source_names(self) -> dict[str, str]:
+        units = self.state.get("catalog", {}).get("units", [])
+        return {
+            u["id"]: u.get("name") or u["id"] for u in units if isinstance(u, dict) and "id" in u
+        }
+
+    def _still_updated(self, scene: str) -> None:
+        if scene and scene in self.buttons:
+            p = self.state.get("program")
+            self._draw(scene, self.buttons[scene], p.get("scene") if p else None)
+        else:
+            self.render("all")
 
     def _lay_out(self) -> None:
         cols = max(1, (self.width() - 16 + 8) // (TILE_MIN_W + 8))

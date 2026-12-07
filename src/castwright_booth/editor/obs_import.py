@@ -14,7 +14,11 @@ format is the one posted on booth#58:
   takes it back, and so does the dialog's own Undo while nothing else has changed since. A
   second apply of the same collection changes nothing (``unchanged``, ``change: null``).
 
-Afterwards the dialog offers to walk through the window captures. The engine asks for each
+Afterwards the dialog shows a thumbnail of each scene it added or replaced (castwright/booth#62),
+from ``scene.still`` at 240 wide. Just-imported sources are still starting, so a scene shows its
+placeholders at first and is asked again a few times (see :mod:`..panels.stills`).
+
+The dialog also offers to walk through the window captures. The engine asks for each
 window on its own screen when it first starts the source, so the walk shows each one in the
 editor and says where to look.
 
@@ -32,7 +36,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QButtonGroup,
     QDialog,
@@ -52,6 +57,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..engine import Engine
+from ..panels.stills import NEEDS_FULL_TOKEN, ThumbnailFeed, not_live_text, thumb_pixmap
 from .model import Config, find
 
 #: What a window capture is called in the engine's config.
@@ -60,6 +66,9 @@ WINDOW_KIND = "window-capture"
 _ACTION_WORDS = ("pick the window", "name the pipewire node", "set `codec")
 _NAMED = re.compile(r"^(?:scene )?`([^`]+)`")
 _ITEM = re.compile(r"item `([^`]+)`")
+#: How wide a still the dialog asks for, and how big it shows them.
+STILL_W = 240
+THUMB = QSize(STILL_W, STILL_W * 9 // 16)
 
 
 @dataclass
@@ -258,7 +267,10 @@ class ObsImportDialog(QDialog):
         self.notes: list[Note] = []
         self.answer: dict[str, Any] | None = None
         self.busy = False
-        self.resize(640, 520)
+        self.feed = ThumbnailFeed(STILL_W, self)
+        self.feed.updated.connect(self._still_updated)
+        self.finished.connect(lambda _r: self.feed.stop())
+        self.resize(640, 620)
 
         col = QVBoxLayout(self)
         self.pages = QStackedWidget()
@@ -372,6 +384,25 @@ class ObsImportDialog(QDialog):
         self.done_title = QLabel()
         self.done_title.setWordWrap(True)
         col.addWidget(self.done_title)
+        self.thumbs = QListWidget()
+        self.thumbs.setObjectName("obs-done-thumbs")
+        self.thumbs.setViewMode(QListWidget.ViewMode.IconMode)
+        self.thumbs.setFlow(QListWidget.Flow.LeftToRight)
+        self.thumbs.setWrapping(False)
+        self.thumbs.setMovement(QListWidget.Movement.Static)
+        self.thumbs.setIconSize(THUMB)
+        self.thumbs.setSpacing(6)
+        self.thumbs.setFixedHeight(THUMB.height() + 64)
+        self.thumbs.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.thumbs.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.thumbs.setSelectionMode(QListWidget.SelectionMode.NoSelection)
+        self.thumbs.hide()
+        col.addWidget(self.thumbs)
+        self.thumbs_note = QLabel()
+        self.thumbs_note.setObjectName("obs-done-thumbs-note")
+        self.thumbs_note.setProperty("cwRole", "muted")
+        self.thumbs_note.hide()
+        col.addWidget(self.thumbs_note)
         self.done_hint = QLabel(
             "Notes marked ⚠ need you. Pick one and press Show to go to it in the editor."
         )
@@ -554,6 +585,7 @@ class ObsImportDialog(QDialog):
         if self.can_undo():
             self._undo()
             self.answer = None
+            self._fill_thumbs()
             self.say("The import was undone.", "info")
             self.undo_btn.setEnabled(False)
             self.show_btn.setEnabled(False)
@@ -681,6 +713,66 @@ class ObsImportDialog(QDialog):
             "on its own screen"
         )
         self.done_hint.setVisible(any(n.needs_action for n in self.notes))
+        self._fill_thumbs()
+
+    def thumb_scenes(self) -> list[str]:
+        """The scenes the import added or replaced, under the ids they ended up with."""
+        a = self.answer
+        if not a or a.get("unchanged"):
+            return []
+        return list(dict.fromkeys(ids_in(a.get("scenes"), "add", "replace")))
+
+    def _fill_thumbs(self) -> None:
+        scenes = self.thumb_scenes()
+        if scenes:
+            self.feed.set_engine(self.engine)
+        self.feed.set_scenes(scenes)
+        names = self.names()
+        self.thumbs.clear()
+        for sid in scenes:
+            item = QListWidgetItem(names.get(sid, sid))
+            item.setData(Qt.ItemDataRole.UserRole, sid)
+            item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            self.thumbs.addItem(item)
+        self._render_thumbs()
+
+    def _render_thumbs(self) -> None:
+        names = self.names()
+        dpr = self.devicePixelRatioF() or 1.0
+        on = self.feed.available
+        for i in range(self.thumbs.count()):
+            item = self.thumbs.item(i)
+            self._draw_thumb(item, names, dpr)
+        self.thumbs.setVisible(on and self.thumbs.count() > 0)
+        token = self.feed.unavailable == NEEDS_FULL_TOKEN and self.thumbs.count() > 0
+        self.thumbs_note.setText(
+            "Scene thumbnails need the engine's full API token." if token else ""
+        )
+        self.thumbs_note.setVisible(token)
+
+    def _draw_thumb(self, item: QListWidgetItem, names: dict[str, str], dpr: float) -> None:
+        sid = item.data(Qt.ItemDataRole.UserRole)
+        still = self.feed.stills.get(sid)
+        item.setIcon(QIcon(thumb_pixmap(still, THUMB.width(), THUMB.height(), dpr)))
+        tip = not_live_text(still, names)
+        if still is None:
+            tip = "Drawing…"
+        elif not tip:
+            tip = "Every source is live."
+        else:
+            tip += "\nSources that were just imported may still be starting."
+        item.setToolTip(f"{names.get(sid, sid)}\n{tip}")
+
+    def _still_updated(self, scene: str) -> None:
+        if not scene:
+            self._render_thumbs()
+            return
+        names = self.names()
+        dpr = self.devicePixelRatioF() or 1.0
+        for i in range(self.thumbs.count()):
+            item = self.thumbs.item(i)
+            if item.data(Qt.ItemDataRole.UserRole) == scene:
+                self._draw_thumb(item, names, dpr)
 
     def _render_pick(self) -> None:
         self.preview_btn.setEnabled(self.collections.currentItem() is not None and not self.busy)

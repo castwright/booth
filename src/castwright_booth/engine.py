@@ -105,6 +105,18 @@ GAP_LIMIT = 1000
 COUNT_KEYS = ("viewers.*", "subs.*", "followers.*")
 
 
+class CallError(str):
+    """What a call's ``err`` gets: the engine's message, with its HTTP-style ``code`` when it
+    sent one (``503`` busy, ``403`` the overlay token, ``404`` nothing by that id)."""
+
+    code: int | None
+
+    def __new__(cls, message: object, code: int | None = None) -> CallError:
+        out = super().__new__(cls, str(message))
+        out.code = code
+        return out
+
+
 class _Pending:
     __slots__ = ("err", "ok", "timer")
 
@@ -367,7 +379,12 @@ class Engine(QObject):
             if m.get("error") is not None:
                 e = m["error"]
                 if p.err:
-                    p.err(str(e.get("message", e) if isinstance(e, dict) else e))
+                    if isinstance(e, dict):
+                        code = e.get("code")
+                        code = code if isinstance(code, int) else None
+                        p.err(CallError(e.get("message", e), code))
+                    else:
+                        p.err(CallError(e))
             elif p.ok:
                 p.ok(m.get("result"))
             return
