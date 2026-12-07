@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from .base import PanelWidget, color, current_theme, muted_label
-from .format import what, who
+from .format import hype_progress, what, who
 
 #: Kind filters: (id, label, kinds). ``None`` is every kind.
 KIND_FILTERS: tuple[tuple[str, str, frozenset[str] | None], ...] = (
@@ -97,6 +97,8 @@ SETTING_PLATFORM = "hitlist/platform"
 SETTING_UNTICKED = "hitlist/unticked"
 
 EVENT_ROLE = Qt.ItemDataRole.UserRole
+#: Said in place of a message a moderator deleted.
+MESSAGE_REMOVED = "Message removed by a moderator"
 
 
 def at_local(at: Any) -> str:
@@ -107,6 +109,33 @@ def at_local(at: Any) -> str:
         return ""
     t = t.astimezone()
     return f"{t.hour}:{t.minute:02d}"
+
+
+def fold_hype_trains(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The rows to show, oldest first: each event as a copy, except that a hype train's end
+    updates its start's row instead of adding one. The engine sends them as two events with
+    nothing to tie them but order, so an end goes on the latest open train on its platform.
+    A folded row keeps the start's id and time and lists both ids in ``ids``; it counts as
+    ticked when both are."""
+    rows: list[dict[str, Any]] = []
+    open_trains: dict[Any, dict[str, Any]] = {}
+    for e in events:
+        if e.get("kind") != "hype_train":
+            rows.append(dict(e))
+            continue
+        ended = bool((e.get("amount") or {}).get("ended"))
+        start = open_trains.pop(e.get("platform"), None) if ended else None
+        if start is None:
+            row = dict(e)
+            row["ids"] = [e.get("id")]
+            rows.append(row)
+            if not ended:
+                open_trains[e.get("platform")] = row
+            continue
+        start["amount"] = e.get("amount")
+        start["ids"].append(e.get("id"))
+        start["ack"] = bool(start.get("ack")) and bool(e.get("ack"))
+    return rows
 
 
 def matches(event: dict[str, Any], kind: str, platform: str, unticked: bool) -> bool:
@@ -136,7 +165,7 @@ class RowDelegate(QStyledItemDelegate):
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
         e = index.data(EVENT_ROLE) or {}
         fm = QFontMetrics(option.font)
-        lines = 2 if e.get("message") else 1
+        lines = 2 if e.get("message") or e.get("message_removed") else 1
         return QSize(200, fm.height() * lines + (lines - 1) * 2 + 2 * self.PAD + 2)
 
     def paint(self, p: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
@@ -252,8 +281,13 @@ class RowDelegate(QStyledItemDelegate):
             rest,
         )
 
-        # The message, one line.
+        # The message, one line, or a note where a moderator deleted it.
         msg = " ".join(str(e.get("message") or "").split())
+        if not msg and e.get("message_removed"):
+            msg = MESSAGE_REMOVED
+            italic = QFont(option.font)
+            italic.setItalic(True)
+            p.setFont(italic)
         if msg:
             my = y + line_h + 2
             mw = max(0, int(r.right() - self.PAD - x))
@@ -370,8 +404,8 @@ class HitListPanel(PanelWidget):
         self.render()
 
     def shown(self) -> list[dict[str, Any]]:
-        """The events the list shows, newest first."""
-        events = (self.state.get("stream") or {}).get("events") or []
+        """The rows the list shows, newest first."""
+        events = fold_hype_trains((self.state.get("stream") or {}).get("events") or [])
         kind, platform = self.kind.currentData(), self.platform.currentData()
         unticked = self.unticked.isChecked()
         return [e for e in reversed(events) if matches(e, kind, platform, unticked)]
@@ -379,7 +413,7 @@ class HitListPanel(PanelWidget):
     # ---- drawing ----
 
     def render(self, change: str = "all") -> None:
-        events = (self.state.get("stream") or {}).get("events") or []
+        events = fold_hype_trains((self.state.get("stream") or {}).get("events") or [])
         rows = self.shown()
         current = self.list.currentItem()
         current_id = (current.data(EVENT_ROLE) or {}).get("id") if current else None
@@ -393,10 +427,15 @@ class HitListPanel(PanelWidget):
             item.setData(EVENT_ROLE, e)
             name, did = who(e), what(e)
             done = "thanked" if e.get("ack") else "not thanked yet"
-            item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{name} {did}, {done}")
-            tip = f"{name} {did}"
+            item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{name} {did}".strip() + f", {done}")
+            tip = f"{name} {did}".strip()
+            progress = hype_progress(e)
+            if progress:
+                tip += f"\n{progress}"
             if e.get("message"):
                 tip += f"\n\n{e['message']}"
+            elif e.get("message_removed"):
+                tip += f"\n\n{MESSAGE_REMOVED}"
             item.setToolTip(tip)
             self.list.addItem(item)
             if e.get("id") == current_id:
@@ -425,7 +464,10 @@ class HitListPanel(PanelWidget):
         if not event or self.engine is None:
             return
         self.error.hide()
-        self.engine.ack_stream_event(event["id"], not event.get("ack"), err=self._failed)
+        ack = not event.get("ack")
+        # A folded hype train ticks its start and its end together.
+        for event_id in event.get("ids") or [event["id"]]:
+            self.engine.ack_stream_event(event_id, ack, err=self._failed)
 
     def send_test(self, kind: str, platform: str) -> None:
         if self.engine is None:
