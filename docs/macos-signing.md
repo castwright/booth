@@ -10,6 +10,10 @@ on first launch). So does a repo without the secrets.
 What the job does with a certificate:
 
 1. `briefcase build` makes a universal (arm64 + x86_64) `Castwright.app`.
+   `briefcase create` has already removed the PySide6 modules the desk
+   doesn't use (`cleanup_paths` in `pyproject.toml`), so they never reach the
+   signing list. `scripts/check-qt-links.py` then fails the job if anything
+   left links something removed.
 2. `scripts/macos-sign.py` signs every piece of code in it on its own, deepest
    first: dylibs, Python extension modules, Qt's frameworks, both copies of
    `QtWebEngineProcess.app`, `Python.framework`, then the app. Never
