@@ -167,6 +167,11 @@ def what(event: dict[str, Any]) -> str:
 
     if kind == "follow":
         return "followed"
+    # A gift's recipient (castwright/castwright#277): someone else paid, so it isn't a new sub.
+    if event.get("gifted") and kind == "sub":
+        return with_tier("got a gifted sub")
+    if event.get("gifted") and kind == "member":
+        return with_tier("got a gifted membership")
     if kind == "sub":
         return with_tier("subscribed")
     if kind == "resub":

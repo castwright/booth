@@ -5,6 +5,9 @@ Each row has a tick box, the platform, the kind, the name, how much, and the tim
 viewer's message on a second line cut to fit (the desk is off air, so it's shown here). A click
 or Space ticks a row off or back on. Ticks go through ``stream-events.ack``, so the tablet and
 the Stream Deck see them too. The filters are remembered on this desk.
+
+A gift's recipients fold under the gift's row (desk#44), and a hype train's end updates its
+start's row.
 """
 
 from __future__ import annotations
@@ -13,7 +16,15 @@ from datetime import datetime
 from typing import Any
 
 from PySide6.QtCore import QModelIndex, QPointF, QRect, QRectF, QSettings, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QKeyEvent, QPainter, QPainterPath, QPen
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontMetrics,
+    QKeyEvent,
+    QPainter,
+    QPainterPath,
+    QPen,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -136,6 +147,52 @@ def fold_hype_trains(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         start["ids"].append(e.get("id"))
         start["ack"] = bool(start.get("ack")) and bool(e.get("ack"))
     return rows
+
+
+#: Gift kinds whose rows take their recipients.
+GIFT_KINDS = frozenset({"gift", "member_gift"})
+#: How many recipients a gift row names before ``…``; the tooltip has them all.
+RECIPIENTS_SHOWN = 3
+
+
+def fold_gifts(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Folds gift recipients (``gift_of``) into their gift's row as ``recipients``, oldest
+    first. A recipient whose gift isn't in the list (hidden, or older than what this desk has)
+    keeps its own row. Order doesn't matter: a recipient can come before its gift."""
+    gifts = {r.get("id"): r for r in rows if r.get("kind") in GIFT_KINDS}
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        gift = gifts.get(r.get("gift_of")) if r.get("gift_of") is not None else None
+        if gift is not None and gift is not r:
+            gift.setdefault("recipients", []).append(r)
+        else:
+            out.append(r)
+    return out
+
+
+def fold(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The rows to show, oldest first: hype trains and gift recipients folded."""
+    return fold_gifts(fold_hype_trains(events))
+
+
+def recipients_line(event: dict[str, Any], shown: int = RECIPIENTS_SHOWN) -> str:
+    """``→ alice, bob, …`` for a gift row with recipients; empty without."""
+    names = [who(r) for r in event.get("recipients") or []]
+    if not names:
+        return ""
+    more = ", …" if len(names) > shown else ""
+    return "→ " + ", ".join(names[:shown]) + more
+
+
+def recipients_tip(event: dict[str, Any]) -> str:
+    """Every recipient, for the tooltip: ``To alice, bob and cy (3 of 5 arrived)``."""
+    names = [who(r) for r in event.get("recipients") or []]
+    if not names:
+        return ""
+    listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+    count = (event.get("amount") or {}).get("count") or 0
+    tail = f" ({len(names)} of {count:,} arrived)" if count > len(names) else ""
+    return f"To {listed}{tail}"
 
 
 def matches(event: dict[str, Any], kind: str, platform: str, unticked: bool) -> bool:
@@ -262,6 +319,9 @@ class RowDelegate(QStyledItemDelegate):
         # The name, then what they did.
         name = who(e)
         did = what(e)
+        to = recipients_line(e)
+        if to:
+            did += " " + to
         avail = max(0, int(right - x))
         p.setFont(bold)
         name_text = bfm.elidedText(name, Qt.TextElideMode.ElideRight, avail)
@@ -405,7 +465,7 @@ class HitListPanel(PanelWidget):
 
     def shown(self) -> list[dict[str, Any]]:
         """The rows the list shows, newest first."""
-        events = fold_hype_trains((self.state.get("stream") or {}).get("events") or [])
+        events = fold((self.state.get("stream") or {}).get("events") or [])
         kind, platform = self.kind.currentData(), self.platform.currentData()
         unticked = self.unticked.isChecked()
         return [e for e in reversed(events) if matches(e, kind, platform, unticked)]
@@ -413,7 +473,7 @@ class HitListPanel(PanelWidget):
     # ---- drawing ----
 
     def render(self, change: str = "all") -> None:
-        events = fold_hype_trains((self.state.get("stream") or {}).get("events") or [])
+        events = fold((self.state.get("stream") or {}).get("events") or [])
         rows = self.shown()
         current = self.list.currentItem()
         current_id = (current.data(EVENT_ROLE) or {}).get("id") if current else None
@@ -427,11 +487,15 @@ class HitListPanel(PanelWidget):
             item.setData(EVENT_ROLE, e)
             name, did = who(e), what(e)
             done = "thanked" if e.get("ack") else "not thanked yet"
-            item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{name} {did}".strip() + f", {done}")
+            to = recipients_tip(e)
+            spoken = f"{name} {did}".strip() + (f", {to}" if to else "")
+            item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{spoken}, {done}")
             tip = f"{name} {did}".strip()
             progress = hype_progress(e)
             if progress:
                 tip += f"\n{progress}"
+            if to:
+                tip += f"\n{to}"
             if e.get("message"):
                 tip += f"\n\n{e['message']}"
             elif e.get("message_removed"):

@@ -1,0 +1,336 @@
+{
+ "source": "castwright/castwright@74c33bd, crates/castwright-api/tests/alerts.rs (a recording test added locally, not committed): the frames a desk socket got, in order, minus status, stats, data.changed and stream.totals. Gift recipients on an external gift (linked exactly by gift_platform_id, as YouTube is): one before its gift (stream.linked), two after; then the gifter is removed.",
+ "frames": [
+  {
+   "data": {
+    "amount": {
+     "count": 1
+    },
+    "at": "2026-12-07T07:33:06Z",
+    "gift_platform_id": "g1",
+    "gifted": true,
+    "id": 4,
+    "kind": "member",
+    "platform": "external",
+    "platform_id": "r1",
+    "user": {
+     "display": "Early"
+    }
+   },
+   "event": "stream.event"
+  },
+  {
+   "data": {
+    "amount": {
+     "count": 5
+    },
+    "at": "2026-12-07T07:33:06Z",
+    "id": 5,
+    "kind": "member_gift",
+    "message": "for the chat",
+    "platform": "external",
+    "platform_id": "g1",
+    "user": {
+     "display": "Gifter",
+     "id": "Gifter"
+    }
+   },
+   "event": "stream.event"
+  },
+  {
+   "data": {
+    "gift": 5,
+    "recipients": [
+     4
+    ]
+   },
+   "event": "stream.linked"
+  },
+  {
+   "data": {
+    "amount": {
+     "count": 1
+    },
+    "at": "2026-12-07T07:33:06Z",
+    "gift_of": 5,
+    "gift_platform_id": "g1",
+    "gifted": true,
+    "id": 6,
+    "kind": "member",
+    "platform": "external",
+    "platform_id": "r-alice",
+    "user": {
+     "display": "alice"
+    }
+   },
+   "event": "stream.event"
+  },
+  {
+   "data": {
+    "amount": {
+     "count": 1
+    },
+    "at": "2026-12-07T07:33:06Z",
+    "gift_of": 5,
+    "gift_platform_id": "g1",
+    "gifted": true,
+    "id": 7,
+    "kind": "member",
+    "platform": "external",
+    "platform_id": "r-bob",
+    "user": {
+     "display": "bob"
+    }
+   },
+   "event": "stream.event"
+  },
+  {
+   "data": {
+    "current": null,
+    "paused": false,
+    "queued": 0
+   },
+   "event": "stream.alerts"
+  },
+  {
+   "data": {
+    "hidden": [
+     5
+    ],
+    "messages": []
+   },
+   "event": "stream.removed"
+  }
+ ],
+ "fresh_read": {
+  "all_time": [
+   {
+    "count": 5,
+    "display": "Gifter",
+    "platform": "external",
+    "user_id": "Gifter"
+   }
+  ],
+  "events": [
+   {
+    "at": "2026-12-07T07:33:04Z",
+    "id": 1,
+    "kind": "follow",
+    "message": "hi from Ada",
+    "platform": "external",
+    "platform_id": "f-Ada",
+    "user": {
+     "display": "Ada",
+     "id": "Ada"
+    }
+   },
+   {
+    "at": "2026-12-07T07:33:04Z",
+    "id": 2,
+    "kind": "follow",
+    "message": "hi from Bo",
+    "platform": "external",
+    "platform_id": "f-Bo",
+    "user": {
+     "display": "Bo",
+     "id": "Bo"
+    }
+   },
+   {
+    "at": "2026-12-07T07:33:05Z",
+    "id": 3,
+    "kind": "sub",
+    "platform": "external",
+    "platform_id": "s1",
+    "user": {
+     "display": "Subby"
+    }
+   },
+   {
+    "amount": {
+     "count": 1
+    },
+    "at": "2026-12-07T07:33:06Z",
+    "gift_of": 5,
+    "gift_platform_id": "g1",
+    "gifted": true,
+    "id": 4,
+    "kind": "member",
+    "platform": "external",
+    "platform_id": "r1",
+    "user": {
+     "display": "Early"
+    }
+   },
+   {
+    "amount": {
+     "count": 5
+    },
+    "at": "2026-12-07T07:33:06Z",
+    "id": 5,
+    "kind": "member_gift",
+    "message": "for the chat",
+    "platform": "external",
+    "platform_id": "g1",
+    "user": {
+     "display": "Gifter",
+     "id": "Gifter"
+    }
+   },
+   {
+    "amount": {
+     "count": 1
+    },
+    "at": "2026-12-07T07:33:06Z",
+    "gift_of": 5,
+    "gift_platform_id": "g1",
+    "gifted": true,
+    "id": 6,
+    "kind": "member",
+    "platform": "external",
+    "platform_id": "r-alice",
+    "user": {
+     "display": "alice"
+    }
+   },
+   {
+    "amount": {
+     "count": 1
+    },
+    "at": "2026-12-07T07:33:06Z",
+    "gift_of": 5,
+    "gift_platform_id": "g1",
+    "gifted": true,
+    "id": 7,
+    "kind": "member",
+    "platform": "external",
+    "platform_id": "r-bob",
+    "user": {
+     "display": "bob"
+    }
+   }
+  ],
+  "leaderboard": [
+   {
+    "count": 5,
+    "display": "Gifter",
+    "platform": "external",
+    "user_id": "Gifter"
+   }
+  ],
+  "session": 1796628783767,
+  "totals": {
+   "bits": 0,
+   "counts": {
+    "follow": 2,
+    "member_gift": 1,
+    "sub": 1
+   },
+   "gifts": 5,
+   "money": {},
+   "raids": [],
+   "usd_cents": 0
+  }
+ },
+ "after_removal": {
+  "all_time": [],
+  "events": [
+   {
+    "at": "2026-12-07T07:33:04Z",
+    "id": 1,
+    "kind": "follow",
+    "message": "hi from Ada",
+    "platform": "external",
+    "platform_id": "f-Ada",
+    "user": {
+     "display": "Ada",
+     "id": "Ada"
+    }
+   },
+   {
+    "at": "2026-12-07T07:33:04Z",
+    "id": 2,
+    "kind": "follow",
+    "message": "hi from Bo",
+    "platform": "external",
+    "platform_id": "f-Bo",
+    "user": {
+     "display": "Bo",
+     "id": "Bo"
+    }
+   },
+   {
+    "at": "2026-12-07T07:33:05Z",
+    "id": 3,
+    "kind": "sub",
+    "platform": "external",
+    "platform_id": "s1",
+    "user": {
+     "display": "Subby"
+    }
+   },
+   {
+    "amount": {
+     "count": 1
+    },
+    "at": "2026-12-07T07:33:06Z",
+    "gift_of": 5,
+    "gift_platform_id": "g1",
+    "gifted": true,
+    "id": 4,
+    "kind": "member",
+    "platform": "external",
+    "platform_id": "r1",
+    "user": {
+     "display": "Early"
+    }
+   },
+   {
+    "amount": {
+     "count": 1
+    },
+    "at": "2026-12-07T07:33:06Z",
+    "gift_of": 5,
+    "gift_platform_id": "g1",
+    "gifted": true,
+    "id": 6,
+    "kind": "member",
+    "platform": "external",
+    "platform_id": "r-alice",
+    "user": {
+     "display": "alice"
+    }
+   },
+   {
+    "amount": {
+     "count": 1
+    },
+    "at": "2026-12-07T07:33:06Z",
+    "gift_of": 5,
+    "gift_platform_id": "g1",
+    "gifted": true,
+    "id": 7,
+    "kind": "member",
+    "platform": "external",
+    "platform_id": "r-bob",
+    "user": {
+     "display": "bob"
+    }
+   }
+  ],
+  "leaderboard": [],
+  "session": 1796628783767,
+  "totals": {
+   "bits": 0,
+   "counts": {
+    "follow": 2,
+    "member_gift": 1,
+    "sub": 1
+   },
+   "gifts": 5,
+   "money": {},
+   "raids": [],
+   "usd_cents": 0
+  }
+ }
+}

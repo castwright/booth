@@ -443,6 +443,9 @@ class Engine(QObject):
         elif event == "stream.removed":
             if self._remove_stream_events(d):
                 self.changed.emit("stream")
+        elif event == "stream.linked":
+            if self._link_recipients(d):
+                self.changed.emit("stream")
         elif event == "data.changed":
             key = d.get("key")
             if isinstance(key, str) and key.split(".")[0] + ".*" in COUNT_KEYS:
@@ -619,6 +622,19 @@ class Engine(QObject):
             if e.get("id") in stripped and not e.get("message_removed"):
                 e.pop("message", None)
                 e["message_removed"] = True
+                changed = True
+        return changed
+
+    def _link_recipients(self, d: Any) -> bool:
+        """``stream.linked``: gift recipients that came before their gift now name it
+        (``gift_of``), the way their own events would have. True if any here changed."""
+        if not isinstance(d, dict) or not isinstance(d.get("gift"), int):
+            return False
+        ids = {i for i in d.get("recipients") or [] if isinstance(i, int)}
+        changed = False
+        for e in self.state["stream"]["events"]:
+            if e.get("id") in ids and e.get("gift_of") != d["gift"]:
+                e["gift_of"] = d["gift"]
                 changed = True
         return changed
 

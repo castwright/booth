@@ -410,3 +410,94 @@ def names_or_kinds(panel):
         e = panel.list.item(i).data(EVENT_ROLE)
         out.append(e["user"].get("display") or e["kind"])
     return out
+
+
+# ---- gift recipients (desk#44), from frames a real engine sent ----
+
+LINKED = json.loads((Path(__file__).parent / "frames" / "gift_recipients.json").read_text())
+GIFT_ROW = "Gifter gifted 5 memberships, To Early, alice and bob (3 of 5 arrived), not thanked yet"
+
+
+def rows(panel):
+    return [row_text(panel, i) for i in range(panel.list.count())]
+
+
+def test_recipient_lines():
+    from castwright_desk.panels.hitlist import recipients_line, recipients_tip
+
+    gift = {"kind": "gift", "amount": {"count": 2}}
+    assert recipients_line(gift) == ""
+    gift["recipients"] = [{"user": {"display": n}} for n in ("a", "b")]
+    assert recipients_line(gift) == "→ a, b"
+    assert recipients_tip(gift) == "To a and b"
+    gift["recipients"] = [{"user": {"display": n}} for n in "abcd"]
+    assert recipients_line(gift) == "→ a, b, c, …"
+    assert recipients_tip(gift) == "To a, b, c and d"
+    assert what(ev(1, "sub", gifted=True, amount={"tier": "1000"})) == "got a gifted sub (Tier 1)"
+    assert what(ev(1, "member", gifted=True)) == "got a gifted membership"
+
+
+def test_recipients_fold_under_their_gift_as_they_come(rig, settings):
+    panel = rig.start(HitListPanel(settings), hello(events=[]))
+    frames = [f for f in LINKED["frames"] if f["event"] in ("stream.event", "stream.linked")]
+    # A recipient before its gift: its own row for now, and not as a new member.
+    rig.send(frames[0])
+    assert rows(panel) == ["Early got a gifted membership, not thanked yet"]
+    rig.send(frames[1])  # the gift
+    assert len(rows(panel)) == 2
+    rig.send(frames[2])  # stream.linked moves Early under it
+    assert rows(panel) == [
+        "Gifter gifted 5 memberships, To Early (1 of 5 arrived), not thanked yet",
+    ]
+    rig.send(frames[3])
+    rig.send(frames[4])  # alice and bob carry gift_of themselves
+    assert rows(panel) == [GIFT_ROW]
+    item = panel.list.item(0)
+    assert item.toolTip() == (
+        "Gifter gifted 5 memberships\nTo Early, alice and bob (3 of 5 arrived)\n\nfor the chat"
+    )
+    assert [r["user"]["display"] for r in item.data(EVENT_ROLE)["recipients"]] == [
+        "Early",
+        "alice",
+        "bob",
+    ]
+    assert panel.count.text() == "1 to thank"
+    # Ticking the gift ticks the gift.
+    click(panel, 0)
+    assert [c["params"] for c in rig.calls("stream-events.ack")] == [{"id": 5, "ack": True}]
+    # Recipients aren't subs or members of their own: the filter shows nothing.
+    panel.kind.setCurrentIndex(panel.kind.findData("subs"))
+    assert names(panel) == []
+    panel.kind.setCurrentIndex(panel.kind.findData("gifts"))
+    assert names(panel) == ["Gifter"]
+    panel.list.grab()
+
+
+def test_a_fresh_read_folds_the_same(rig, settings):
+    panel = rig.start(HitListPanel(settings), hello(events=LINKED["fresh_read"]["events"]))
+    assert rows(panel)[0] == GIFT_ROW
+    assert names(panel) == ["Gifter", "Subby", "Bo", "Ada"]
+
+
+def test_a_hidden_gifter_leaves_its_recipients_as_rows(rig, settings):
+    panel = rig.start(HitListPanel(settings), hello(events=LINKED["fresh_read"]["events"]))
+    removal = next(f for f in LINKED["frames"] if f["event"] == "stream.removed")
+    rig.send(removal)
+    assert names(panel) == ["bob", "alice", "Early", "Subby", "Bo", "Ada"]
+    assert row_text(panel, 0) == "bob got a gifted membership, not thanked yet"
+    # And a fresh read after it agrees.
+    live = [dict(e) for e in rig.engine.state["stream"]["events"]]
+    rig.restart(hello(events=LINKED["after_removal"]["events"]))
+    assert rig.engine.state["stream"]["events"] == live
+
+
+def test_a_link_to_a_gift_this_desk_doesnt_have_keeps_the_row(rig, settings):
+    panel = rig.start(HitListPanel(settings), hello(events=[ev(1, "follow", name="ada")]))
+    rig.send({"event": "stream.event", "data": ev(9, "sub", name="sol", gifted=True, gift_of=3)})
+    assert names(panel) == ["sol", "ada"]
+    # A link that names nothing here, or isn't one, changes nothing.
+    seen = []
+    rig.engine.changed.connect(seen.append)
+    rig.send({"event": "stream.linked", "data": {"gift": 3, "recipients": [404]}})
+    rig.send({"event": "stream.linked", "data": {"gift": "x", "recipients": [9]}})
+    assert seen == []
