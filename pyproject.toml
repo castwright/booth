@@ -59,7 +59,9 @@ sources = ["src/castwright_desk"]
 icon = "packaging/icons/castwright-desk"
 
 [tool.briefcase.app.castwright-desk.macOS]
-universal_build = false
+# arm64 + x86_64, for Intel Macs at venues (desk#35). PySide6 ships universal2
+# wheels, so this only costs size.
+universal_build = true
 # PySide6 6.8+ only publishes macosx_13_0 wheels.
 min_os_version = "13.0"
 requires = ["std-nslog~=1.0.3"]

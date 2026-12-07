@@ -25,6 +25,8 @@ jobs:
     with:
       ref: ${{ inputs.tag }}
       full: true
+    # The macOS signing and notarization secrets (docs/macos-signing.md).
+    secrets: inherit
 
   attach:
     needs: build
