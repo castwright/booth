@@ -1,5 +1,6 @@
 """The Accounts view against a fake engine: each platform's sign-in, its connections, the
-YouTube quota, and the sign-in button that explains the command for now."""
+YouTube quota, Twitch's sign-in from the desk (code screen, countdown, Cancel, every
+`accounts` state), and YouTube's button that explains the command for now."""
 
 import copy
 
@@ -8,7 +9,8 @@ import pytest
 from castwright_desk.panels import AccountsPanel
 from castwright_desk.panels.accounts import (
     LIVE_POLL_MS,
-    SIGN_IN_ISSUE,
+    YOUTUBE_SIGN_IN_ISSUE,
+    countdown,
     quota_text,
 )
 from test_panels import HELLO, Rig
@@ -264,18 +266,217 @@ def test_streamelements_and_relay_until_the_engine_has_them(rig):
     assert text(p, "relayDetail") == "bad secret"
 
 
-def test_sign_in_button_explains_the_command_and_sends_nothing(rig):
-    p = start(rig, twitch(eventsub={"state": "waiting", "subscribed": []}))
+def test_youtube_sign_in_explains_the_command_and_sends_nothing(rig):
+    p = start(
+        rig, None, yt_live({"state": "error", "error": "run `castwright-engine youtube-login`"})
+    )
     sent = len(rig.calls())
-    help_ = p.twitch.help
+    help_ = p.youtube.help
     assert not help_.isVisible()
-    button(p, "twitch").click()
+    button(p, "youtube").click()
     assert help_.isVisible()
-    assert "castwright-engine twitch-login" in help_.text()
-    assert SIGN_IN_ISSUE in help_.text()
+    assert "castwright-engine youtube-login" in help_.text()
+    assert YOUTUBE_SIGN_IN_ISSUE in help_.text()
+    assert "issues/272" in help_.text()
     assert len(rig.calls()) == sent
-    button(p, "twitch").click()
+    button(p, "youtube").click()
     assert not help_.isVisible()
+
+
+# ---- Twitch sign-in from the desk ----
+
+WAITING = {
+    "platform": "twitch",
+    "state": "waiting",
+    "user_code": "ABCD-EFGH",
+    "verification_uri": "https://www.twitch.tv/activate",
+    "expires_in": 1800,
+    "message": "open https://www.twitch.tv/activate and enter ABCD-EFGH",
+}
+NOT_SIGNED_IN = twitch(signed_in=False, account=None, scopes=[], sign_in=None)
+
+
+def code_shown(p):
+    return p.twitch.code.isVisibleTo(p)
+
+
+def accounts(rig, state, **extra):
+    rig.send({"event": "accounts", "data": {"platform": "twitch", "state": state, **extra}})
+
+
+def test_sign_in_shows_the_code_and_cancel_closes_it(rig):
+    p = start(rig, NOT_SIGNED_IN)
+    assert text(p, "twitchSignInState") == "Not signed in"
+    assert not code_shown(p)
+    button(p, "twitch").click()
+    (call,) = rig.calls("accounts.sign-in")
+    # Only the platform goes: no client ID, and never a token.
+    assert call["params"] == {"platform": "twitch"}
+    rig.reply("accounts.sign-in", WAITING)
+
+    assert code_shown(p)
+    assert text(p, "twitchUserCode") == "ABCD-EFGH"
+    assert 'href="https://www.twitch.tv/activate"' in text(p, "twitchVerifyLink")
+    assert text(p, "twitchCountdown") in ("Expires in 30:00", "Expires in 29:59")
+    assert p.ticker.isActive()
+    assert not button(p, "twitch").isVisibleTo(p)
+
+    from PySide6.QtWidgets import QPushButton
+
+    p.findChild(QPushButton, "twitchCancel").click()
+    assert rig.calls("accounts.cancel")[-1]["params"] == {"platform": "twitch"}
+    rig.reply("accounts.cancel", {"platform": "twitch", "cancelled": True})
+    # The event closes it, here and on every other desk.
+    assert code_shown(p)
+    accounts(rig, "cancelled", message="sign-in cancelled")
+    assert not code_shown(p)
+    assert not p.ticker.isActive()
+    assert text(p, "twitchSignInResult") == "Sign-in cancelled."
+    assert button(p, "twitch").isVisibleTo(p)
+
+
+def test_a_sign_in_started_elsewhere_shows_here_and_closes_when_signed_in(rig):
+    p = start(rig, NOT_SIGNED_IN)
+    rig.send({"event": "accounts", "data": WAITING})
+    assert code_shown(p)
+    assert text(p, "twitchUserCode") == "ABCD-EFGH"
+    accounts(rig, "signed_in", account="yolorepair", message="signed in as yolorepair")
+    assert not code_shown(p)
+    assert text(p, "twitchSignInResult") == "Signed in as yolorepair."
+    assert level(p, "twitchSignInResult") == "ok"
+
+    rig.send(
+        {
+            "event": "status",
+            "data": twitch(
+                signed_in=True,
+                account="yolorepair",
+                scopes=EVENT_SCOPES,
+                events="ready",
+                sign_in=None,
+            ),
+        }
+    )
+    assert text(p, "twitchSignInState") == "Signed in as yolorepair"
+    assert text(p, "twitchScopes") == "Granted: " + ", ".join(EVENT_SCOPES)
+
+
+@pytest.mark.parametrize(
+    ("state", "message", "words", "lvl"),
+    [
+        ("expired", "the code expired", "The code ran out", "warning"),
+        ("denied", "declined on Twitch", "The sign-in was declined on Twitch.", "danger"),
+        ("error", "Twitch said 500", "Sign-in failed: Twitch said 500", "danger"),
+    ],
+)
+def test_a_sign_in_that_ends_badly_closes_the_code(rig, state, message, words, lvl):
+    p = start(rig, NOT_SIGNED_IN)
+    button(p, "twitch").click()
+    rig.reply("accounts.sign-in", WAITING)
+    assert code_shown(p)
+    accounts(rig, state, message=message)
+    assert not code_shown(p)
+    assert text(p, "twitchSignInResult").startswith(words)
+    assert level(p, "twitchSignInResult") == lvl
+    # Signing in again clears the old outcome.
+    button(p, "twitch").click()
+    assert not p.twitch.result.isVisibleTo(p)
+
+
+def test_a_desk_connecting_mid_sign_in_shows_the_code_from_status(rig):
+    p = start(rig, twitch(signed_in=False, scopes=[], sign_in=WAITING))
+    assert code_shown(p)
+    assert text(p, "twitchUserCode") == "ABCD-EFGH"
+    # A status without it doesn't close it: only the `accounts` events do.
+    rig.send({"event": "status", "data": NOT_SIGNED_IN})
+    assert code_shown(p)
+    # The engine comes back with no sign-in waiting: its hello is the truth.
+    rig.restart(hello(NOT_SIGNED_IN))
+    assert not code_shown(p)
+
+
+def test_status_brings_a_code_this_desk_missed(rig):
+    p = start(rig, NOT_SIGNED_IN)
+    rig.send({"event": "status", "data": twitch(signed_in=False, scopes=[], sign_in=WAITING)})
+    assert code_shown(p)
+
+
+def test_a_sign_in_the_engine_refuses_says_why(rig):
+    p = start(rig, NOT_SIGNED_IN)
+    button(p, "twitch").click()
+    rig.reply("accounts.sign-in", error="no Twitch client ID: add `[twitch] client_id`")
+    assert not code_shown(p)
+    assert "no Twitch client ID" in text(p, "twitchSignInResult")
+    assert level(p, "twitchSignInResult") == "danger"
+
+
+def test_cancel_with_nothing_waiting_closes_the_code_here(rig):
+    p = start(rig, NOT_SIGNED_IN)
+    button(p, "twitch").click()
+    rig.reply("accounts.sign-in", WAITING)
+    p.twitch.code.cancel.click()
+    rig.reply("accounts.cancel", {"platform": "twitch", "cancelled": False})
+    assert not code_shown(p)
+
+
+def test_the_same_code_twice_keeps_its_clock(rig, monkeypatch):
+    import castwright_desk.engine as engine_mod
+
+    now = [1000.0]
+    monkeypatch.setattr(engine_mod.time, "monotonic", lambda: now[0])
+    p = start(rig, NOT_SIGNED_IN)
+    button(p, "twitch").click()
+    rig.reply("accounts.sign-in", WAITING)
+    assert text(p, "twitchCountdown") == "Expires in 30:00"
+    now[0] += 61
+    p.ticker.timeout.emit()
+    assert text(p, "twitchCountdown") == "Expires in 28:59"
+    # A second desk asks and gets the same code with what's left of it.
+    rig.send({"event": "accounts", "data": {**WAITING, "expires_in": 1740}})
+    assert text(p, "twitchCountdown") == "Expires in 28:59"
+    now[0] += 1800
+    p.ticker.timeout.emit()
+    assert text(p, "twitchCountdown") == "Code expired"
+
+
+def test_countdown_words():
+    assert countdown(1800) == "30:00"
+    assert countdown(59.2) == "1:00"
+    assert countdown(0) == "0:00"
+    assert countdown(-5) == "0:00"
+
+
+def test_sign_in_again_shows_granted_and_missing_scopes(rig):
+    p = start(
+        rig,
+        twitch(
+            signed_in=True,
+            account="yolorepair",
+            scopes=["channel:manage:broadcast"],
+            events="sign_in_again",
+            missing_scopes=["bits:read"],
+        ),
+    )
+    assert text(p, "twitchSignInState") == "Sign in again (yolorepair)"
+    assert text(p, "twitchScopes") == "Missing: bits:read\nGranted: channel:manage:broadcast"
+    button(p, "twitch").click()
+    assert rig.calls("accounts.sign-in")
+
+
+def test_signed_in_before_the_engine_connects(rig):
+    p = start(rig, twitch(signed_in=True, account=None, scopes=[]))
+    assert text(p, "twitchSignInState") == "Signed in"
+    assert button(p, "twitch").text() == "Sign in again"
+
+
+def test_the_desk_keeps_no_token(rig):
+    p = start(rig, NOT_SIGNED_IN)
+    button(p, "twitch").click()
+    rig.reply("accounts.sign-in", WAITING)
+    accounts(rig, "signed_in", account="yolorepair")
+    assert "token" not in repr(rig.engine.state["sign_in"]).lower()
+    assert "token" not in repr(rig.engine.state["sign_in_result"]).lower()
+    assert p.twitch.code.isHidden()
 
 
 def test_disconnected_says_so(rig):

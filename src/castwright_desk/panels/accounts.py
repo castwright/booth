@@ -13,18 +13,24 @@
 ``/live`` only comes as an event when going live changes, so while this panel is on screen it
 asks for it again every :data:`LIVE_POLL_MS`.
 
-Signing in: the engine has no API to start a sign-in yet (castwright/castwright#270), so
-**Sign in** shows the command to run on the engine's machine. The desk never sees or stores
-a platform token.
+Signing in (castwright/castwright#270): Twitch's **Sign in** asks the engine for a device
+code (``accounts.sign-in``) and shows it large, with the page to enter it on, a countdown and
+**Cancel** (``accounts.cancel``). Every desk follows the ``accounts`` events, so they all show
+the same code and all close it when the sign-in ends; a desk that connects mid-sign-in finds
+the code in ``status.platforms.twitch.sign_in``. YouTube can't sign in from the API yet
+(castwright/castwright#272), so its button shows the command to run on the engine's machine.
+The desk never sees or stores a platform token.
 """
 
 from __future__ import annotations
 
+import html
+import time
 from dataclasses import dataclass
 from typing import Any
 
 from PySide6.QtCore import QRectF, Qt, QTimer
-from PySide6.QtGui import QFont, QPainter, QPainterPath
+from PySide6.QtGui import QFont, QFontDatabase, QPainter, QPainterPath
 from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
@@ -43,8 +49,11 @@ LIVE_POLL_MS = 10_000
 #: The engine's quota marks, in percent of the day's budget (``youtube_chat.rs``).
 WARN_AT = 70
 CUT_AT = 90
-#: Where sign-in from the desk is being built.
-SIGN_IN_ISSUE = "castwright/castwright#270"
+#: Where YouTube's sign-in from the desk is being built.
+YOUTUBE_SIGN_IN_ISSUE = "castwright/castwright#272"
+YOUTUBE_SIGN_IN_URL = "https://github.com/castwright/castwright/issues/272"
+#: How often the code screen's countdown ticks.
+COUNTDOWN_MS = 1000
 
 
 @dataclass(frozen=True)
@@ -73,11 +82,13 @@ class Platform:
     id: str
     name: str
     command: str
+    #: Whether the engine can sign it in from the API (``accounts.sign-in``).
+    from_desk: bool
 
 
 PLATFORMS = (
-    Platform("twitch", "Twitch", "castwright-engine twitch-login"),
-    Platform("youtube", "YouTube", "castwright-engine youtube-login"),
+    Platform("twitch", "Twitch", "castwright-engine twitch-login", True),
+    Platform("youtube", "YouTube", "castwright-engine youtube-login", False),
 )
 
 
@@ -97,26 +108,44 @@ def twitch_status(status: Any) -> dict[str, Any]:
     return _d(_d(_d(status).get("platforms")).get("twitch"))
 
 
+def _strings(v: Any) -> list[str]:
+    return [x for x in v if isinstance(x, str)] if isinstance(v, list) else []
+
+
+def _scopes_text(granted: list[str], missing: list[str]) -> str:
+    parts = []
+    if missing:
+        parts.append("Missing: " + ", ".join(missing))
+    if granted:
+        parts.append("Granted: " + ", ".join(granted))
+    return "\n".join(parts)
+
+
 def twitch_sign_in(status: Any) -> SignIn:
-    """Twitch's sign-in, from ``status.platforms.twitch``."""
+    """Twitch's sign-in, from ``status.platforms.twitch``: ``signed_in``, ``account`` and the
+    granted ``scopes`` (engines with castwright/castwright#270), and ``events`` with the
+    ``missing_scopes``."""
     t = twitch_status(status)
     events = t.get("events")
     eventsub = _d(t.get("eventsub"))
     counts = _d(t.get("counts"))
+    account = t.get("account") if isinstance(t.get("account"), str) else None
+    granted = _strings(t.get("scopes"))
+    signed_in_as = f"Signed in as {account}" if account else "Signed in"
     if events == "ready":
-        return SignIn(Line("Signed in", "ok"), "Has every event scope")
+        scopes = _scopes_text(granted, []) or "Has every event scope"
+        return SignIn(Line(signed_in_as, "ok"), scopes)
     if events == "sign_in_again":
-        missing = [s for s in t.get("missing_scopes") or [] if isinstance(s, str)]
         return SignIn(
             # The message says what EventSub says just below; the scopes line is enough here.
-            Line("Sign in again", "warning"),
-            "Missing: " + ", ".join(missing) if missing else "",
+            Line(f"Sign in again ({account})" if account else "Sign in again", "warning"),
+            _scopes_text(granted, _strings(t.get("missing_scopes"))),
             "Sign in again",
         )
     if events == "unknown":
         return SignIn(
-            Line("Signed in, scopes unchecked", "warning", t.get("message") or ""),
-            "",
+            Line(signed_in_as + ", scopes unchecked", "warning", t.get("message") or ""),
+            _scopes_text(granted, []),
             "Sign in again",
         )
     if counts.get("state") == "signed_out":
@@ -125,12 +154,49 @@ def twitch_sign_in(status: Any) -> SignIn:
             "",
             "Sign in again",
         )
-    if eventsub.get("state") == "waiting" or counts.get("state") == "waiting":
+    if (
+        t.get("signed_in") is False
+        or eventsub.get("state") == "waiting"
+        or counts.get("state") == "waiting"
+    ):
         why = eventsub.get("message") or counts.get("message") or ""
         return SignIn(Line("Not signed in", "warning", why), "", "Sign in")
+    if t.get("signed_in") is True:
+        # Stored, but the engine hasn't connected with it yet.
+        return SignIn(Line(signed_in_as, "ok"), _scopes_text(granted, []), "Sign in again")
     if not t:
         return SignIn(Line("Not reported by this engine"), "", None)
     return SignIn(Line("Checking…"), "", None)
+
+
+RESULT_WORDS = {
+    "expired": ("The code ran out before anyone entered it. Sign in to get a new one.", "warning"),
+    "denied": ("The sign-in was declined on Twitch.", "danger"),
+    "cancelled": ("Sign-in cancelled.", None),
+    "error": ("Sign-in failed", "danger"),
+}
+
+
+def sign_in_result_line(result: Any) -> Line | None:
+    """How the last sign-in ended, from the ``accounts`` event."""
+    r = _d(result)
+    state = r.get("state")
+    if not state:
+        return None
+    if state == "signed_in":
+        who = r.get("account")
+        return Line(f"Signed in as {who}." if who else "Signed in.", "ok")
+    text, level = RESULT_WORDS.get(state, ("Sign-in failed", "danger"))
+    message = r.get("message") or ""
+    if state == "error" and message:
+        return Line(f"{text}: {message}", level)
+    return Line(text, level, "" if state in ("cancelled", "expired") else message)
+
+
+def countdown(seconds: float) -> str:
+    """``29:41`` left on a code."""
+    s = max(0, int(seconds + 0.999))
+    return f"{s // 60}:{s % 60:02d}"
 
 
 def youtube_readers(live: Any) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -351,6 +417,55 @@ class _Row:
         self.detail.setVisible(bool(line.detail))
 
 
+class _CodeScreen(QWidget):
+    """A waiting device code: the code in large letters, the page to enter it on, how long
+    it has left, and Cancel."""
+
+    def __init__(self, platform: Platform) -> None:
+        super().__init__()
+        self.setObjectName(f"{platform.id}Code")
+        self.deadline = 0.0
+        col = QVBoxLayout(self)
+        col.setContentsMargins(0, 6, 0, 6)
+        col.setSpacing(4)
+        col.addWidget(_fits(muted_label(f"Enter this code on {platform.name}:")))
+        self.code = QLabel()
+        self.code.setObjectName(f"{platform.id}UserCode")
+        f = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+        f.setPointSize(max(24, QFont().pointSize() * 2))
+        f.setBold(True)
+        self.code.setFont(f)
+        self.code.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.code.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        col.addWidget(self.code)
+        self.link = _fits(QLabel())
+        self.link.setObjectName(f"{platform.id}VerifyLink")
+        self.link.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.link.setTextFormat(Qt.TextFormat.RichText)
+        self.link.setOpenExternalLinks(True)
+        col.addWidget(self.link)
+        row = QHBoxLayout()
+        self.left = muted_label()
+        self.left.setObjectName(f"{platform.id}Countdown")
+        row.addWidget(self.left)
+        row.addStretch(1)
+        self.cancel = QPushButton("Cancel")
+        self.cancel.setObjectName(f"{platform.id}Cancel")
+        row.addWidget(self.cancel)
+        col.addLayout(row)
+
+    def show_code(self, waiting: dict[str, Any]) -> None:
+        self.code.setText(waiting["user_code"])
+        uri = html.escape(waiting["verification_uri"], quote=True)
+        self.link.setText(f'<a href="{uri}">Open {html.escape(waiting["verification_uri"])}</a>')
+        self.deadline = waiting["deadline"]
+        self.tick()
+
+    def tick(self) -> None:
+        left = self.deadline - time.monotonic()
+        self.left.setText(f"Expires in {countdown(left)}" if left > 0 else "Code expired")
+
+
 class _Card(QWidget):
     """One platform: its sign-in, its connections, and the sign-in button."""
 
@@ -371,7 +486,8 @@ class _Card(QWidget):
         head.addStretch(1)
         self.button = QPushButton("Sign in")
         self.button.setObjectName(f"{platform.id}SignIn")
-        self.button.clicked.connect(self._toggle_help)
+        if not platform.from_desk:
+            self.button.clicked.connect(self._toggle_help)
         head.addWidget(self.button)
         col.addLayout(head)
 
@@ -382,33 +498,54 @@ class _Card(QWidget):
         self.sign_in = _Row(grid, 0, "Sign-in", f"{platform.id}SignIn")
         self.scopes = _fits(muted_label())
         self.scopes.setObjectName(f"{platform.id}Scopes")
+        self.scopes.setWordWrap(True)
         grid.addWidget(self.scopes, 1, 1)
         self.rows: dict[str, _Row] = {}
         for i, (key, caption) in enumerate(connections, start=2):
             self.rows[key] = _Row(grid, i, caption, key)
         col.addLayout(grid)
 
+        self.code = _CodeScreen(platform)
+        self.code.hide()
+        col.addWidget(self.code)
+        self.result = _fits(QLabel())
+        self.result.setObjectName(f"{platform.id}SignInResult")
+        self.result.setWordWrap(True)
+        self.result.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.result.hide()
+        col.addWidget(self.result)
+
         self.help = _fits(
             muted_label(
-                f"Signing in from the desk isn't in the engine yet ({SIGN_IN_ISSUE}). On the "
-                f"engine's machine, run:\n\n    {platform.command}\n\nThe engine keeps the "
-                "sign-in in its own keyring; the desk never sees it. This page updates by "
-                "itself once it's done."
+                f"Signing in to {platform.name} from the desk isn't in the engine yet "
+                f'(<a href="{YOUTUBE_SIGN_IN_URL}">{YOUTUBE_SIGN_IN_ISSUE}</a>). On the '
+                f"engine's machine, run:<br><br>&nbsp;&nbsp;&nbsp;&nbsp;<code>{platform.command}"
+                "</code><br><br>The engine keeps the sign-in in its own keyring; the desk never "
+                "sees it. This page updates by itself once it's done."
             )
         )
+        self.help.setTextFormat(Qt.TextFormat.RichText)
+        self.help.setOpenExternalLinks(True)
         self.help.setObjectName(f"{platform.id}SignInHelp")
-        self.help.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.help.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.LinksAccessibleByMouse
+        )
         self.help.hide()
         col.addWidget(self.help)
 
     def _toggle_help(self) -> None:
         self.help.setVisible(not self.help.isVisible())
 
-    def show_sign_in(self, s: SignIn) -> None:
+    def show_sign_in(self, s: SignIn, waiting: dict[str, Any] | None = None) -> None:
         self.sign_in.show_line(s.line)
         self.scopes.setText(s.scopes)
         self.scopes.setVisible(bool(s.scopes))
-        self.button.setVisible(s.button is not None)
+        if waiting is not None:
+            self.code.show_code(waiting)
+        self.code.setVisible(waiting is not None)
+        # No second Sign in while a code waits: Cancel is the way out.
+        self.button.setVisible(s.button is not None and waiting is None)
         if s.button is not None:
             self.button.setText(s.button)
             self.button.setProperty("cwRole", "accent" if s.button == "Sign in again" else None)
@@ -417,9 +554,15 @@ class _Card(QWidget):
         else:
             self.help.hide()
 
+    def show_result(self, line: Line | None) -> None:
+        self.result.setVisible(line is not None)
+        if line is not None:
+            self.result.setText(line.text + (f"\n{line.detail}" if line.detail else ""))
+            paint(self.result, line.level)
+
 
 class AccountsPanel(PanelWidget):
-    redraw_on = ("status", "live")
+    redraw_on = ("status", "live", "accounts")
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -430,7 +573,11 @@ class AccountsPanel(PanelWidget):
         col.addWidget(self.offline)
 
         self.twitch = _Card(PLATFORMS[0], (("eventsub", "EventSub"), ("twitchCounts", "Counts")))
+        self.twitch.button.clicked.connect(lambda: self._sign_in("twitch"))
+        self.twitch.code.cancel.clicked.connect(lambda: self._cancel("twitch"))
         col.addWidget(self.twitch)
+        # A sign-in call's own failure (no client ID, Twitch handed out no code), by platform.
+        self.call_error: dict[str, str] = {}
 
         self.youtube = _Card(
             PLATFORMS[1], (("youtubeEvents", "Chat events"), ("youtubeCounts", "Counts"))
@@ -469,6 +616,9 @@ class AccountsPanel(PanelWidget):
         self.poll = QTimer(self)
         self.poll.setInterval(LIVE_POLL_MS)
         self.poll.timeout.connect(self._refresh_live)
+        self.ticker = QTimer(self)
+        self.ticker.setInterval(COUNTDOWN_MS)
+        self.ticker.timeout.connect(self.twitch.code.tick)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -477,6 +627,29 @@ class AccountsPanel(PanelWidget):
     def hideEvent(self, event) -> None:
         super().hideEvent(event)
         self.poll.stop()
+
+    def _sign_in(self, platform: str) -> None:
+        if self.engine is None or not self.engine.is_open:
+            return
+        self.call_error.pop(platform, None)
+        self.engine.state["sign_in_result"].pop(platform, None)
+        self.render("accounts")
+
+        def failed(why: str) -> None:
+            self.call_error[platform] = why
+            self.render("accounts")
+
+        self.engine.sign_in(platform, err=failed)
+
+    def _cancel(self, platform: str) -> None:
+        if self.engine is None or not self.engine.is_open:
+            return
+
+        def failed(why: str) -> None:
+            self.call_error[platform] = f"Couldn't cancel: {why}"
+            self.render("accounts")
+
+        self.engine.cancel_sign_in(platform, err=failed)
 
     def _refresh_live(self) -> None:
         if self.engine is not None and self.engine.is_open:
@@ -487,7 +660,16 @@ class AccountsPanel(PanelWidget):
         self.offline.setVisible(not connected)
         status, live = self.state.get("status"), self.state.get("live")
 
-        self.twitch.show_sign_in(twitch_sign_in(status))
+        waiting = _d(self.state.get("sign_in")).get("twitch") if connected else None
+        self.twitch.show_sign_in(twitch_sign_in(status), waiting)
+        result = sign_in_result_line(_d(self.state.get("sign_in_result")).get("twitch"))
+        if "twitch" in self.call_error:
+            result = Line(self.call_error["twitch"], "danger")
+        self.twitch.show_result(result if waiting is None else None)
+        if waiting is not None:
+            self.ticker.start()
+        else:
+            self.ticker.stop()
         self.twitch.rows["eventsub"].show_line(eventsub_line(status))
         self.twitch.rows["twitchCounts"].show_line(twitch_counts_line(status))
 
