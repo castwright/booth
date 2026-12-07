@@ -1,4 +1,4 @@
-"""Import from OBS… (desk#58) against the stand-in engine: pick, preview, replace or merge,
+"""Import from OBS… (booth#58) against the stand-in engine: pick, preview, replace or merge,
 Undo, notes that lead to their source, and the walk through the window captures."""
 
 from __future__ import annotations
@@ -8,7 +8,7 @@ import json
 import pytest
 from PySide6.QtCore import Qt
 
-from castwright_desk.editor.obs_import import ObsImportDialog, read_notes, where
+from castwright_booth.editor.obs_import import ObsImportDialog, read_notes, where
 from fake_obs_import import FIXTURES, FLATPAK_DIR, OBS_DIR
 from test_editor_panel import ed, settle  # noqa: F401  (the fixture)
 
@@ -150,7 +150,7 @@ def test_browse_sends_the_file_whole(ed, qtbot, monkeypatch):  # noqa: F811
     d = open_dialog(ed, qtbot)
     path = str(FIXTURES / "obs-bench.json")
     monkeypatch.setattr(
-        "castwright_desk.editor.obs_import.QFileDialog.getOpenFileName", lambda *a, **k: (path, "")
+        "castwright_booth.editor.obs_import.QFileDialog.getOpenFileName", lambda *a, **k: (path, "")
     )
     d.browse_btn.click()
     qtbot.waitUntil(lambda: d.pages.currentWidget() is d.preview_page)

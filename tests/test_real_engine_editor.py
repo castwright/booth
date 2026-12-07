@@ -15,8 +15,8 @@ import urllib.error
 import pytest
 from PySide6.QtCore import QEvent, QPoint
 
-from castwright_desk.editor import SceneEditor
-from castwright_desk.editor import geometry as g
+from castwright_booth.editor import SceneEditor
+from castwright_booth.editor import geometry as g
 from test_editor_panel import drag, mouse
 from test_real_engine import BINARY, RealEngine, connected  # noqa: F401  (BINARY: skip mark)
 from test_real_engine import pytestmark as _real
@@ -35,7 +35,7 @@ def engine(tmp_path):
 @pytest.fixture
 def ed(qtbot, owner, engine, monkeypatch):
     # The canvas's picture comes from /preview; not needed to check the config.
-    monkeypatch.setattr("castwright_desk.editor.still.PreviewStill.want", lambda *a: None)
+    monkeypatch.setattr("castwright_booth.editor.still.PreviewStill.want", lambda *a: None)
     try:
         engine.http("GET", "/edit/config")
     except urllib.error.HTTPError as err:

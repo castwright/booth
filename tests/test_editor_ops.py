@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from castwright_desk.editor import filters as fl
-from castwright_desk.editor import ops
-from castwright_desk.editor.still import take_frames
+from castwright_booth.editor import filters as fl
+from castwright_booth.editor import ops
+from castwright_booth.editor.still import take_frames
 
 
 def scene(n=3):

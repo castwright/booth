@@ -1,7 +1,7 @@
 import pytest
 from PySide6.QtGui import QFont, QPalette
 
-from castwright_desk.theme import (
+from castwright_booth.theme import (
     COLORS,
     ON_STREAM,
     QtTheme,

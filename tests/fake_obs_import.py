@@ -1,11 +1,11 @@
-"""A stand-in for the engine's OBS import (castwright/castwright#282, #285), for the desk's
+"""A stand-in for the engine's OBS import (castwright/castwright#282, #285), for the booth's
 tests.
 
 It answers ``import.obs.collections``, ``import.obs.preview`` and ``import.obs.apply`` in the
-wire format posted on castwright/desk#58: plain-string notes as the CLI prints them, and a
+wire format posted on castwright/booth#58: plain-string notes as the CLI prints them, and a
 ``replace`` and a ``merge`` plan (``add``/``replace``/``same``/``remove``/``keep``, ``renamed``,
 ``problems``, ``unchanged``). The conversion is a small cut of ``castwright_core::import_obs``:
-enough source kinds, notes and scene items for the desk to show, not the real mapping.
+enough source kinds, notes and scene items for the booth to show, not the real mapping.
 """
 
 from __future__ import annotations

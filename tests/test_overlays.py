@@ -1,4 +1,4 @@
-"""The Overlay picker (desk#42): reading ``GET /overlays``, building each option type into the
+"""The Overlay picker (booth#42): reading ``GET /overlays``, building each option type into the
 URL, finding the overlay token without ever logging or showing it, and adding a page as a
 browser source."""
 
@@ -15,9 +15,9 @@ import pytest
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QCheckBox, QComboBox, QLabel, QLineEdit, QSpinBox, QWidget
 
-from castwright_desk.connection import Connection
-from castwright_desk.editor import overlays as ov
-from castwright_desk.engine import Engine
+from castwright_booth.connection import Connection
+from castwright_booth.editor import overlays as ov
+from castwright_booth.engine import Engine
 from conftest import FakeKeyring, FakeSocket
 
 API = "a" * 64
@@ -41,7 +41,7 @@ INDEX = {
                 {"name": "footnote", "type": "flag", "default": "on", "label": "YouTube footnote"},
             ],
         },
-        # A later page the desk has never heard of: it shows up all the same.
+        # A later page the booth has never heard of: it shows up all the same.
         {
             "name": "ticker",
             "path": "/overlays/ticker",
@@ -82,7 +82,7 @@ def test_the_index_becomes_pages_and_options():
     ]
     assert (lb.options[0].min, lb.options[0].max) == (1, 20)
     assert lb.options[1].choices == ("session", "all")
-    # An option of a type this desk doesn't know is left to its default.
+    # An option of a type this booth doesn't know is left to its default.
     assert [o.name for o in pages[1].options] == ["speed"]
 
 
@@ -485,7 +485,7 @@ def test_no_token_anywhere_leaves_add_and_copy_off(qtbot, engine, tmp_path):
 
 
 def test_it_can_open_on_a_page_with_values_and_copy_only(qtbot, engine, tmp_path):
-    # The totals panel's goals (desk#27) open it on their bar, maybe with no scene to add to.
+    # The totals panel's goals (booth#27) open it on their bar, maybe with no scene to add to.
     FakePreview.made, FakePreview.dropped = [], []
     tokens = ov.OverlayTokens(engine, FakeKeyring(), env={}, home=tmp_path)
     d = ov.OverlayDialog(

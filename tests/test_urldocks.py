@@ -10,10 +10,10 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel
 
-from castwright_desk import urldocks
-from castwright_desk import window as window_module
-from castwright_desk.layouts import SETTLE_MS, LayoutSync, qt_state, with_qt_state
-from castwright_desk.urldocks import (
+from castwright_booth import urldocks
+from castwright_booth import window as window_module
+from castwright_booth.layouts import SETTLE_MS, LayoutSync, qt_state, with_qt_state
+from castwright_booth.urldocks import (
     DockSpec,
     decode_state,
     default_title,
@@ -21,7 +21,7 @@ from castwright_desk.urldocks import (
     encode_state,
     new_dock_id,
 )
-from castwright_desk.window import MainWindow
+from castwright_booth.window import MainWindow
 
 CHAT = DockSpec("url-chat0001", "https://chat.example/popout?token=secret", "Chat")
 POWER = DockSpec("url-power001", "http://192.168.1.20:8770/power", "Power")
@@ -38,7 +38,7 @@ def test_dock_urls():
 
 
 def test_the_layout_state_carries_the_docks():
-    assert encode_state("QT", []) == "QT"  # what desks before URL docks read
+    assert encode_state("QT", []) == "QT"  # what booths before URL docks read
     state = encode_state("QT", [CHAT, POWER])
     assert decode_state(state) == ("QT", [CHAT, POWER])
     assert decode_state("QT") == ("QT", [])
@@ -97,7 +97,7 @@ def test_a_layout_with_url_docks_round_trips_through_the_engine(qtbot, settings)
     assert b.tabifiedDockWidgets(bchat) == [bpower]
     assert bchat.loaded and not bpower.loaded
     assert b.save_state() == a.save_state()
-    # The token in a chat URL is kept in the layout but never shown on the desk.
+    # The token in a chat URL is kept in the layout but never shown on the booth.
     assert "secret" not in bchat.address.text()
 
 
@@ -254,7 +254,7 @@ def test_pop_out_and_re_dock_never_reloads_the_page(qtbot, settings, probe):
     w.url_docks.unload_all()
 
 
-# ---- Chromium only when a page is wanted (desk#31) ----
+# ---- Chromium only when a page is wanted (booth#31) ----
 
 
 class Remote:

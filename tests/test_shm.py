@@ -5,8 +5,8 @@ import struct
 
 import pytest
 
-from castwright_desk.preview import bgra_image
-from castwright_desk.shm import STALE_MS, ShmError, ShmReader
+from castwright_booth.preview import bgra_image
+from castwright_booth.shm import STALE_MS, ShmError, ShmReader
 from conftest import ShmWriter
 
 RED = b"\x00\x00\xff\xff"  # BGRA

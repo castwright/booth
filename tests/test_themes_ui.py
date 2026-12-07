@@ -1,8 +1,8 @@
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPalette
 
-from castwright_desk.theme import QtTheme
-from castwright_desk.themes_ui import DeskThemes, ThemeDialog, free_path, theme_id
+from castwright_booth.theme import QtTheme
+from castwright_booth.themes_ui import BoothThemes, ThemeDialog, free_path, theme_id
 
 MIDNIGHT_CSS = """/* Castwright theme `midnight` (dark) */
 :root {
@@ -79,19 +79,19 @@ def test_an_export_never_overwrites(tmp_path):
     assert free_path(tmp_path, "dark.cwtheme.toml").name == "dark-3.cwtheme.toml"
 
 
-def test_the_desk_starts_dark_and_keeps_what_it_is_given(qapp, settings):
-    t = DeskThemes(qapp, settings)
+def test_the_booth_starts_dark_and_keeps_what_it_is_given(qapp, settings):
+    t = BoothThemes(qapp, settings)
     t.apply_kept()
     assert window_bg(qapp) == QtTheme.builtin("dark").colors["bg"]
     t.keep("midnight", MIDNIGHT_CSS)
-    again = DeskThemes(qapp, settings)
+    again = BoothThemes(qapp, settings)
     assert again.kept_id == "midnight"
     again.apply_kept()
     assert window_bg(qapp).name() == "#000010"
 
 
 def test_connecting_picks_up_the_kept_themes_latest_version(qapp, settings):
-    t = DeskThemes(qapp, settings)
+    t = BoothThemes(qapp, settings)
     t.keep("midnight", None)
     t.refresh(FakeEngine())
     assert t.kept_stylesheet() == MIDNIGHT_CSS
@@ -102,7 +102,7 @@ def test_connecting_picks_up_the_kept_themes_latest_version(qapp, settings):
 
 
 def test_offline_the_picker_has_the_built_ins_and_cancel_restores(qtbot, qapp, settings):
-    t = DeskThemes(qapp, settings)
+    t = BoothThemes(qapp, settings)
     t.apply_kept()
     d = ThemeDialog(t, None)
     qtbot.addWidget(d)
@@ -116,7 +116,7 @@ def test_offline_the_picker_has_the_built_ins_and_cancel_restores(qtbot, qapp, s
 
 
 def test_picking_previews_and_use_keeps(qtbot, qapp, settings):
-    t = DeskThemes(qapp, settings)
+    t = BoothThemes(qapp, settings)
     d = ThemeDialog(t, FakeEngine())
     qtbot.addWidget(d)
     assert d.list.currentItem().text() == "Dark — Castwright · on stream"
@@ -132,7 +132,7 @@ def test_picking_previews_and_use_keeps(qtbot, qapp, settings):
 def test_a_refused_import_says_why(qtbot, qapp, settings, monkeypatch):
     e = FakeEngine()
     e.check = {"ok": False, "problems": ["`red` isn't a colour", "unknown token `glow`"]}
-    d = ThemeDialog(DeskThemes(qapp, settings), e)
+    d = ThemeDialog(BoothThemes(qapp, settings), e)
     qtbot.addWidget(d)
     said = []
     monkeypatch.setattr(d, "refuse", said.append)
@@ -145,7 +145,7 @@ def test_an_import_is_checked_previewed_then_installed(
     qtbot, qapp, settings, monkeypatch, tmp_path
 ):
     e = FakeEngine()
-    d = ThemeDialog(DeskThemes(qapp, settings), e)
+    d = ThemeDialog(BoothThemes(qapp, settings), e)
     qtbot.addWidget(d)
     monkeypatch.setattr(d, "confirm", lambda q: True)
     f = tmp_path / "Fresh Look.cwtheme.toml"
@@ -161,7 +161,7 @@ def test_an_import_is_checked_previewed_then_installed(
 
 def test_too_big_a_file_is_turned_away(qtbot, qapp, settings, tmp_path):
     e = FakeEngine()
-    d = ThemeDialog(DeskThemes(qapp, settings), e)
+    d = ThemeDialog(BoothThemes(qapp, settings), e)
     qtbot.addWidget(d)
     f = tmp_path / "huge.cwtheme.toml"
     f.write_bytes(b"x" * (64 * 1024 + 1))
@@ -171,7 +171,7 @@ def test_too_big_a_file_is_turned_away(qtbot, qapp, settings, tmp_path):
 
 
 def test_export_saves_the_file_as_written(qtbot, qapp, settings, tmp_path):
-    d = ThemeDialog(DeskThemes(qapp, settings), FakeEngine())
+    d = ThemeDialog(BoothThemes(qapp, settings), FakeEngine())
     qtbot.addWidget(d)
     d.list.setCurrentRow(2)
     d.export_current(tmp_path)
@@ -180,10 +180,10 @@ def test_export_saves_the_file_as_written(qtbot, qapp, settings, tmp_path):
     assert (tmp_path / "midnight-2.cwtheme.toml").exists()
 
 
-def test_the_desk_menu_has_theme(qtbot, qapp, settings):
-    from castwright_desk.window import MainWindow
+def test_the_booth_menu_has_theme(qtbot, qapp, settings):
+    from castwright_booth.window import MainWindow
 
-    w = MainWindow(settings=settings, themes=DeskThemes(qapp, settings))
+    w = MainWindow(settings=settings, themes=BoothThemes(qapp, settings))
     qtbot.addWidget(w)
     labels = [a.text() for a in w.menu.actions()[0].menu().actions()]
     assert "&Theme…" in labels
@@ -193,9 +193,9 @@ def labels(d):
     return [d.list.item(i).text() for i in range(d.list.count())]
 
 
-def test_use_on_stream_sets_the_active_theme_and_not_the_desks(qtbot, qapp, settings):
+def test_use_on_stream_sets_the_active_theme_and_not_the_booths(qtbot, qapp, settings):
     e = FakeEngine()
-    t = DeskThemes(qapp, settings)
+    t = BoothThemes(qapp, settings)
     d = ThemeDialog(t, e)
     qtbot.addWidget(d)
     assert labels(d)[0].endswith("· on stream")
@@ -209,7 +209,7 @@ def test_use_on_stream_sets_the_active_theme_and_not_the_desks(qtbot, qapp, sett
     assert labels(d)[0] == "Dark — Castwright"
     assert not d.on_stream.isEnabled()
     d.reject()
-    assert t.kept_id == "dark", "the desk keeps its own theme"
+    assert t.kept_id == "dark", "the booth keeps its own theme"
 
 
 def test_the_picker_follows_the_active_theme_from_elsewhere(qtbot, qapp, settings):
@@ -222,7 +222,7 @@ def test_the_picker_follows_the_active_theme_from_elsewhere(qtbot, qapp, setting
     hub = Changes()
     e.changed = hub.changed
     e.state = {"active_theme": "dark"}
-    d = ThemeDialog(DeskThemes(qapp, settings), e)
+    d = ThemeDialog(BoothThemes(qapp, settings), e)
     qtbot.addWidget(d)
     e.state["active_theme"] = "light"
     hub.changed.emit("active_theme")
@@ -231,7 +231,7 @@ def test_the_picker_follows_the_active_theme_from_elsewhere(qtbot, qapp, setting
 
 
 def test_an_engine_without_an_active_theme_offers_no_on_stream_pick(qtbot, qapp, settings):
-    d = ThemeDialog(DeskThemes(qapp, settings), FakeEngine(active=None))
+    d = ThemeDialog(BoothThemes(qapp, settings), FakeEngine(active=None))
     qtbot.addWidget(d)
     d.list.setCurrentRow(2)
     assert not d.on_stream.isEnabled()
@@ -239,7 +239,7 @@ def test_an_engine_without_an_active_theme_offers_no_on_stream_pick(qtbot, qapp,
 
 
 def test_offline_there_is_no_on_stream_pick(qtbot, qapp, settings):
-    d = ThemeDialog(DeskThemes(qapp, settings), None)
+    d = ThemeDialog(BoothThemes(qapp, settings), None)
     qtbot.addWidget(d)
     d.list.setCurrentRow(1)
     assert not d.on_stream.isEnabled()

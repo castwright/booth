@@ -8,11 +8,11 @@ from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog
 
-from castwright_desk.connection import Connection
-from castwright_desk.editor import SceneEditor
-from castwright_desk.editor import geometry as g
-from castwright_desk.editor.panel import COL_EYE, COL_LOCK, COL_NAME
-from castwright_desk.engine import Engine
+from castwright_booth.connection import Connection
+from castwright_booth.editor import SceneEditor
+from castwright_booth.editor import geometry as g
+from castwright_booth.editor.panel import COL_EYE, COL_LOCK, COL_NAME
+from castwright_booth.engine import Engine
 from fake_editor_engine import EditorSocket
 
 Mods = Qt.KeyboardModifier
@@ -21,7 +21,7 @@ Mods = Qt.KeyboardModifier
 @pytest.fixture
 def ed(qtbot, owner, monkeypatch):
     # No /preview stream in these tests: there's no HTTP server behind the stand-in.
-    monkeypatch.setattr("castwright_desk.editor.still.PreviewStill.want", lambda *a: None)
+    monkeypatch.setattr("castwright_booth.editor.still.PreviewStill.want", lambda *a: None)
     made: list[EditorSocket] = []
 
     def factory(parent):
@@ -430,7 +430,7 @@ def test_create_a_source_as_one_change(ed, qtbot):
 def test_overlay_in_the_add_dialog_opens_the_picker_and_adds_a_browser_source(
     ed, qtbot, monkeypatch
 ):
-    from castwright_desk.editor.panel import AddDialog, OverlayDialog
+    from castwright_booth.editor.panel import AddDialog, OverlayDialog
 
     d = AddDialog(ed.cfg, ed.scene(), ed)
     d.overlay_btn.click()
@@ -463,7 +463,7 @@ def test_overlay_in_the_add_dialog_opens_the_picker_and_adds_a_browser_source(
 
 
 def open_add(ed, qtbot):
-    from castwright_desk.editor.panel import AddDialog
+    from castwright_booth.editor.panel import AddDialog
 
     d = AddDialog(ed.cfg, ed.scene(), ed, load_devices=ed.load_audio_devices)
     d.kind.setCurrentIndex(d.kind.findData("pipewire-audio"))
@@ -676,7 +676,7 @@ def test_without_an_engine_it_says_so(qtbot):
 
 
 def test_layers_and_transform_go_under_the_canvas_when_the_editor_is_tall_and_narrow(ed, qtbot):
-    # The left column of the default layout on the bench's small display (desk#24).
+    # The left column of the default layout on the bench's small display (booth#24).
     ed.resize(787, 675)
     qtbot.waitUntil(lambda: ed.split.orientation() == Qt.Orientation.Vertical)
     qtbot.wait(20)

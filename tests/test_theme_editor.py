@@ -3,8 +3,8 @@ import tomllib
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPalette
 
-from castwright_desk.theme import COLORS, FONTS, ON_STREAM, builtin_vars, token_var
-from castwright_desk.theme_editor import (
+from castwright_booth.theme import COLORS, FONTS, ON_STREAM, builtin_vars, token_var
+from castwright_booth.theme_editor import (
     Draft,
     ThemeEditor,
     css_hex,
@@ -13,7 +13,7 @@ from castwright_desk.theme_editor import (
     font_list,
     toml_string,
 )
-from castwright_desk.themes_ui import DeskThemes, ThemeDialog
+from castwright_booth.themes_ui import BoothThemes, ThemeDialog
 
 TOKENS = (
     [{"table": "colors", "key": k, "var": f"--cw-{k}"} for k in COLORS]
@@ -144,7 +144,7 @@ def test_css_hex_puts_alpha_last():
 
 
 def editor_for(qtbot, qapp, settings, engine, tid="dark", copy=True):
-    themes = DeskThemes(qapp, settings)
+    themes = BoothThemes(qapp, settings)
     themes.apply_kept()
     ed = ThemeEditor(themes, engine, draft_from(engine.themes[tid], copy), not copy)
     qtbot.addWidget(ed)
@@ -159,7 +159,7 @@ def sign(ed, who="Tester"):
 
 
 def test_a_copy_needs_an_author_before_it_previews(qtbot, qapp, settings):
-    themes = DeskThemes(qapp, settings)
+    themes = BoothThemes(qapp, settings)
     e = FakeEngine()
     ed = ThemeEditor(themes, e, draft_from(e.themes["dark"], True), False)
     qtbot.addWidget(ed)
@@ -169,7 +169,7 @@ def test_a_copy_needs_an_author_before_it_previews(qtbot, qapp, settings):
     qtbot.waitUntil(lambda: ed.save.isEnabled() and not ed.problems.text(), timeout=2000)
 
 
-def test_a_colour_change_previews_on_the_whole_desk(qtbot, qapp, settings):
+def test_a_colour_change_previews_on_the_whole_booth(qtbot, qapp, settings):
     e = FakeEngine()
     _themes, ed = editor_for(qtbot, qapp, settings, e)
     assert ed.save.text() == "Save as a new theme"
@@ -237,7 +237,7 @@ def test_editing_in_place_saves_over_itself_and_keeps_its_css(qtbot, qapp, setti
 
 def test_the_picker_opens_the_editor_and_shows_what_it_saved(qtbot, qapp, settings):
     e = FakeEngine()
-    themes = DeskThemes(qapp, settings)
+    themes = BoothThemes(qapp, settings)
     d = ThemeDialog(themes, e)
     qtbot.addWidget(d)
     assert d.list.currentItem().data(Qt.ItemDataRole.UserRole)["id"] == "dark"
@@ -253,7 +253,7 @@ def test_the_picker_opens_the_editor_and_shows_what_it_saved(qtbot, qapp, settin
 
 def test_cancelling_the_editor_puts_the_picked_theme_back(qtbot, qapp, settings):
     e = FakeEngine()
-    d = ThemeDialog(DeskThemes(qapp, settings), e)
+    d = ThemeDialog(BoothThemes(qapp, settings), e)
     qtbot.addWidget(d)
     d.edit(copy=True)
     ed = d.editor
@@ -267,14 +267,14 @@ def test_cancelling_the_editor_puts_the_picked_theme_back(qtbot, qapp, settings)
 
 
 def test_the_picker_notes_that_extra_css_is_ignored(qtbot, qapp, settings):
-    d = ThemeDialog(DeskThemes(qapp, settings), FakeEngine())
+    d = ThemeDialog(BoothThemes(qapp, settings), FakeEngine())
     qtbot.addWidget(d)
     d.list.setCurrentRow(1)
-    assert "desk ignores it" in d.note.text()
+    assert "booth ignores it" in d.note.text()
 
 
 def test_the_on_stream_tokens_have_their_own_group_with_colour_wells(qtbot, qapp, settings):
-    from castwright_desk.theme_editor import ColorField
+    from castwright_booth.theme_editor import ColorField
 
     _, ed = editor_for(qtbot, qapp, settings, FakeEngine())
     assert list(ed.groups) == ["Colours", "Fonts", "Corners", "Spacing", "On stream"]

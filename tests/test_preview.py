@@ -11,9 +11,9 @@ import pytest
 from PySide6.QtCore import QBuffer, QIODevice, QObject, Signal
 from PySide6.QtGui import QColor, QImage
 
-from castwright_desk import preview as preview_mod
-from castwright_desk.connection import Connection
-from castwright_desk.preview import (
+from castwright_booth import preview as preview_mod
+from castwright_booth.connection import Connection
+from castwright_booth.preview import (
     NO_PICTURE,
     OFF,
     PLAYING,
@@ -348,7 +348,7 @@ def test_a_hidden_panel_costs_nothing(qtbot, panel, engine):
 
 
 def test_the_window_has_the_preview_panel(qtbot, settings):
-    from castwright_desk.window import MainWindow
+    from castwright_booth.window import MainWindow
 
     w = MainWindow(settings=settings)
     qtbot.addWidget(w)

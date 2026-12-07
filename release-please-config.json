@@ -7,13 +7,14 @@
   "include-component-in-tag": false,
   "packages": {
     ".": {
-      "package-name": "castwright-desk",
+      "package-name": "castwright-booth",
+      "component": "castwright-desk",
       "changelog-path": "CHANGELOG.md",
       "initial-version": "0.1.0",
       "extra-files": [
         {
           "type": "generic",
-          "path": "src/castwright_desk/__init__.py"
+          "path": "src/castwright_booth/__init__.py"
         }
       ]
     }

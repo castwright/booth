@@ -4,9 +4,9 @@ import json
 
 import pytest
 
-from castwright_desk.panels import StatsPanel
-from castwright_desk.panels.base import color
-from castwright_desk.panels.format import (
+from castwright_booth.panels import StatsPanel
+from castwright_booth.panels.base import color
+from castwright_booth.panels.format import (
     data_size,
     disk_level,
     kbps,

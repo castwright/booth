@@ -1,13 +1,13 @@
 """The Accounts view against a fake engine: each platform's sign-in, its connections, the
-YouTube quota, Twitch's sign-in from the desk (code screen, countdown, Cancel, every
+YouTube quota, Twitch's sign-in from the booth (code screen, countdown, Cancel, every
 `accounts` state), and YouTube's button that explains the command for now."""
 
 import copy
 
 import pytest
 
-from castwright_desk.panels import AccountsPanel
-from castwright_desk.panels.accounts import (
+from castwright_booth.panels import AccountsPanel
+from castwright_booth.panels.accounts import (
     LIVE_POLL_MS,
     YOUTUBE_SIGN_IN_ISSUE,
     countdown,
@@ -283,7 +283,7 @@ def test_youtube_sign_in_explains_the_command_and_sends_nothing(rig):
     assert not help_.isVisible()
 
 
-# ---- Twitch sign-in from the desk ----
+# ---- Twitch sign-in from the booth ----
 
 WAITING = {
     "platform": "twitch",
@@ -326,7 +326,7 @@ def test_sign_in_shows_the_code_and_cancel_closes_it(rig):
     p.findChild(QPushButton, "twitchCancel").click()
     assert rig.calls("accounts.cancel")[-1]["params"] == {"platform": "twitch"}
     rig.reply("accounts.cancel", {"platform": "twitch", "cancelled": True})
-    # The event closes it, here and on every other desk.
+    # The event closes it, here and on every other booth.
     assert code_shown(p)
     accounts(rig, "cancelled", message="sign-in cancelled")
     assert not code_shown(p)
@@ -383,7 +383,7 @@ def test_a_sign_in_that_ends_badly_closes_the_code(rig, state, message, words, l
     assert not p.twitch.result.isVisibleTo(p)
 
 
-def test_a_desk_connecting_mid_sign_in_shows_the_code_from_status(rig):
+def test_a_booth_connecting_mid_sign_in_shows_the_code_from_status(rig):
     p = start(rig, twitch(signed_in=False, scopes=[], sign_in=WAITING))
     assert code_shown(p)
     assert text(p, "twitchUserCode") == "ABCD-EFGH"
@@ -395,7 +395,7 @@ def test_a_desk_connecting_mid_sign_in_shows_the_code_from_status(rig):
     assert not code_shown(p)
 
 
-def test_status_brings_a_code_this_desk_missed(rig):
+def test_status_brings_a_code_this_booth_missed(rig):
     p = start(rig, NOT_SIGNED_IN)
     rig.send({"event": "status", "data": twitch(signed_in=False, scopes=[], sign_in=WAITING)})
     assert code_shown(p)
@@ -420,7 +420,7 @@ def test_cancel_with_nothing_waiting_closes_the_code_here(rig):
 
 
 def test_the_same_code_twice_keeps_its_clock(rig, monkeypatch):
-    import castwright_desk.engine as engine_mod
+    import castwright_booth.engine as engine_mod
 
     now = [1000.0]
     monkeypatch.setattr(engine_mod.time, "monotonic", lambda: now[0])
@@ -431,7 +431,7 @@ def test_the_same_code_twice_keeps_its_clock(rig, monkeypatch):
     now[0] += 61
     p.ticker.timeout.emit()
     assert text(p, "twitchCountdown") == "Expires in 28:59"
-    # A second desk asks and gets the same code with what's left of it.
+    # A second booth asks and gets the same code with what's left of it.
     rig.send({"event": "accounts", "data": {**WAITING, "expires_in": 1740}})
     assert text(p, "twitchCountdown") == "Expires in 28:59"
     now[0] += 1800
@@ -469,7 +469,7 @@ def test_signed_in_before_the_engine_connects(rig):
     assert button(p, "twitch").text() == "Sign in again"
 
 
-def test_the_desk_keeps_no_token(rig):
+def test_the_booth_keeps_no_token(rig):
     p = start(rig, NOT_SIGNED_IN)
     button(p, "twitch").click()
     rig.reply("accounts.sign-in", WAITING)

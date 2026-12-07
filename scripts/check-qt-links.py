@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Check that every library a bundled PySide6 binary links is still in the bundle.
 
-pyproject.toml's cleanup_paths drops the PySide6 modules the desk doesn't use
-(castwright/desk#56). If a PySide6 update makes a module we keep link one we
+pyproject.toml's cleanup_paths drops the PySide6 modules the booth doesn't use
+(castwright/booth#56). If a PySide6 update makes a module we keep link one we
 drop, the app would only fail when that library loads. This walks every Mach-O
 and ELF file under PySide6 in a built app and fails on any link to a library
 the wheels ship (a Qt framework, libQt6*, FFmpeg, ICU, pyside, shiboken) that

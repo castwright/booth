@@ -1,0 +1,847 @@
+"""The booth's link to one engine: the API's WebSocket (``/ws``), its calls and events, and the
+state they keep. It mirrors the Tauri desk's ``engine.ts``, so both read the engine the
+same way.
+
+Calls go over the socket as ``{"id", "method", "params"}`` and come back as ``{"id",
+"result"}`` or ``{"id", "error"}``. Events come as ``{"event", "data"}``; ``hello`` carries the
+whole picture when the socket opens. The per-profile layouts go over HTTP
+(``GET``/``PUT /profiles/{profile}/layout``), with the token as a bearer header.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from collections.abc import Callable
+from typing import Any
+from urllib.parse import quote
+
+from PySide6.QtCore import QByteArray, QObject, QTimer, QUrl, Signal
+from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
+
+from .connection import Connection
+
+_log = logging.getLogger(__name__)
+
+CALL_TIMEOUT_MS = 30_000
+RETRY_MIN_MS = 1000
+RETRY_MAX_MS = 8000
+
+# What the connection is doing, for the status dot and the connect dialog.
+CONNECTING = "connecting"
+OPEN = "open"
+RECONNECTING = "reconnecting"
+UNAUTHORIZED = "unauthorized"
+
+Ok = Callable[[Any], None]
+Err = Callable[[str], None]
+
+
+def _make_socket(parent: QObject) -> Any:
+    from PySide6.QtWebSockets import QWebSocket
+
+    # Parented, so Qt owns it and deleteLater() is the only delete.
+    return QWebSocket(parent=parent)
+
+
+def empty_state() -> dict[str, Any]:
+    return {
+        "catalog": {"scenes": [], "units": []},
+        "program": None,
+        "live": None,
+        "audio": None,
+        "status": None,
+        # The Stats dock's numbers (`stats.get`, then a `stats` event every second). None
+        # until an engine that has them answers.
+        "stats": None,
+        "meters": {},
+        "preflight": None,
+        # The active profile's id, and the profiles the engine has ({id, name}).
+        "profile": None,
+        "profiles": [],
+        # The profile whose stored layout last changed, from a `profile.layout` event.
+        "layout_changed": None,
+        # The active stream type's layout key: shown instead of the profile's while set.
+        "stream_type_layout": None,
+        # Stream events (Phase 2d): this stream's events, oldest first, and its totals.
+        "stream": empty_stream(),
+        # The alert queue (castwright/castwright#278): `paused`, `queued` and the alert on
+        # screen (`current`, or None). The same for every client. None until an engine that
+        # has one answers.
+        "alerts": None,
+        # Those counts by key (`viewers.twitch`: 123), from `data.watch`.
+        "counts": {},
+        # The active theme's id: the one overlays wear on stream. None until an engine that
+        # has one answers.
+        "active_theme": None,
+        # Sign-ins from the booth (castwright/castwright#270), by platform. `sign_in` holds the
+        # code a sign-in is waiting on (`user_code`, `verification_uri`, `expires_in`, plus
+        # `deadline`: this booth's monotonic clock, in seconds, when the code runs out).
+        # `sign_in_result` holds how the last one ended (`state`, `message`, `account`).
+        "sign_in": {},
+        "sign_in_result": {},
+        # Goals (castwright/castwright#224): `goals.get`'s payload (`goals`, `presets`,
+        # `rates`), from `hello` and every `goals` event. None for an engine without them.
+        "goals": None,
+    }
+
+
+def empty_stream() -> dict[str, Any]:
+    """What the engine says about this stream's events: ``events`` oldest first, the
+    ``session`` they belong to (None off air), its ``totals`` and both leaderboards."""
+    return {"session": None, "totals": None, "leaderboard": [], "all_time": [], "events": []}
+
+
+#: The most events a reconnect asks for to fill its gap (the engine's own cap).
+GAP_LIMIT = 1000
+#: The data-channel counts the booth follows: live viewers, subscribers and followers per
+#: platform, as the engine's Twitch and YouTube clients set them.
+COUNT_KEYS = ("viewers.*", "subs.*", "followers.*")
+
+
+class _Pending:
+    __slots__ = ("err", "ok", "timer")
+
+    def __init__(self, ok: Ok | None, err: Err | None, timer: QTimer) -> None:
+        self.ok, self.err, self.timer = ok, err, timer
+
+
+class Engine(QObject):
+    """One engine connection that keeps itself up.
+
+    ``changed`` says what changed, so panels only redraw what they show: ``phase``, ``all``,
+    ``program``, ``live``, ``preflight``, ``audio``, ``meters``, ``status``, ``profile``,
+    ``layout``, ``edited``, ``themes``, ``stream`` (stream events, their ticks or a removal),
+    ``totals`` (the stream's totals and leaderboards), ``counts`` (viewers, subscribers and
+    followers), ``alerts`` (the alert queue), ``goals`` (the goals and their progress) or
+    ``active_theme`` (the theme overlays wear on stream).
+    """
+
+    changed = Signal(str)
+
+    def __init__(
+        self,
+        conn: Connection,
+        socket_factory: Callable[[QObject], Any] = _make_socket,
+        reachable: Callable[[str, Callable[[bool], None]], None] | None = None,
+        parent: QObject | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.conn = conn
+        self.state = empty_state()
+        self.phase = CONNECTING
+        self._socket_factory = socket_factory
+        self._reachable = reachable or self._reachable_http
+        self._ws: Any = None
+        self._opened = False
+        self._next_id = 1
+        self._pending: dict[int, _Pending] = {}
+        self._retry_ms = RETRY_MIN_MS
+        self._stopped = True
+        self._retry = QTimer(self)
+        self._retry.setSingleShot(True)
+        self._retry.timeout.connect(self._connect)
+        self._net = QNetworkAccessManager(self)
+
+    # ---- lifecycle ----
+
+    @property
+    def is_open(self) -> bool:
+        return self.phase == OPEN
+
+    @property
+    def retry_ms(self) -> int:
+        """How long the next reconnect waits."""
+        return self._retry_ms
+
+    def start(self) -> None:
+        if not self._stopped:
+            return
+        self._stopped = False
+        self._connect()
+
+    def stop(self) -> None:
+        self._stopped = True
+        self._retry.stop()
+        ws, self._ws = self._ws, None
+        if ws is not None:
+            ws.close()
+            if hasattr(ws, "deleteLater"):
+                ws.deleteLater()
+        self._fail_pending("disconnected")
+
+    def _set_phase(self, phase: str) -> None:
+        if self.phase == phase:
+            return
+        self.phase = phase
+        self.changed.emit("phase")
+
+    def _connect(self) -> None:
+        if self._stopped:
+            return
+        ws = self._socket_factory(self)
+        self._ws = ws
+        self._opened = False
+        ws.connected.connect(lambda: self._on_open(ws))
+        ws.textMessageReceived.connect(lambda text: self._on_text(ws, text))
+        ws.disconnected.connect(lambda: self._on_closed(ws))
+        if hasattr(ws, "errorOccurred"):
+            ws.errorOccurred.connect(lambda *_: self._on_closed(ws))
+        ws.open(QUrl(self.conn.ws_url()))
+
+    def _on_open(self, ws: Any) -> None:
+        if ws is not self._ws:
+            return
+        self._opened = True
+        self._retry_ms = RETRY_MIN_MS
+        self._set_phase(OPEN)
+
+    def _on_text(self, ws: Any, text: str) -> None:
+        if ws is not self._ws:
+            return
+        try:
+            message = json.loads(text)
+        except ValueError:
+            return  # not JSON: ignore it rather than drop the connection
+        if isinstance(message, dict):
+            self.on_message(message)
+
+    def _on_closed(self, ws: Any) -> None:
+        if ws is not self._ws:
+            return  # replaced, stopped, or already handled (error, then disconnected)
+        self._ws = None
+        opened = self._opened
+        if hasattr(ws, "deleteLater"):
+            ws.deleteLater()
+        self._fail_pending("connection lost")
+        if self._stopped:
+            return
+        if opened:
+            self._schedule_retry()
+            return
+
+        # Never got in. If the engine answers anyway, it's the token: don't hammer it, ask.
+        def answered(up: bool) -> None:
+            if self._stopped or self._ws is not None or self._retry.isActive():
+                return
+            if up:
+                self._set_phase(UNAUTHORIZED)
+            else:
+                self._schedule_retry()
+
+        self._reachable(self.conn.url, answered)
+
+    def _schedule_retry(self) -> None:
+        self._set_phase(RECONNECTING)
+        self._retry.start(self._retry_ms)
+        self._retry_ms = min(self._retry_ms * 2, RETRY_MAX_MS)
+
+    def _reachable_http(self, url: str, done: Callable[[bool], None]) -> None:
+        """Whether anything answers on ``/health``, to tell a wrong token from an engine
+        that's down."""
+        req = QNetworkRequest(QUrl(url + "/health"))
+        req.setTransferTimeout(3000)
+        reply = self._net.get(req)
+
+        def finished() -> None:
+            status = reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
+            reply.deleteLater()
+            done(status is not None)
+
+        reply.finished.connect(finished)
+
+    # ---- calls ----
+
+    def call(
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+        ok: Ok | None = None,
+        err: Err | None = None,
+    ) -> None:
+        """Calls ``method``; ``ok`` gets the result, ``err`` the engine's message."""
+        ws = self._ws
+        if ws is None or not self.is_open:
+            if err:
+                QTimer.singleShot(0, self, lambda: err("not connected"))
+            return
+        call_id = self._next_id
+        self._next_id += 1
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.timeout.connect(lambda: self._time_out(call_id))
+        timer.start(CALL_TIMEOUT_MS)
+        self._pending[call_id] = _Pending(ok, err, timer)
+        ws.sendTextMessage(json.dumps({"id": call_id, "method": method, "params": params or {}}))
+
+    def _time_out(self, call_id: int) -> None:
+        p = self._pending.pop(call_id, None)
+        if p and p.err:
+            p.err("no answer from the engine")
+
+    def _fail_pending(self, why: str) -> None:
+        pending, self._pending = self._pending, {}
+        for p in pending.values():
+            p.timer.stop()
+            p.timer.deleteLater()
+            if p.err:
+                p.err(why)
+
+    # ---- HTTP ----
+
+    def http(
+        self,
+        verb: str,
+        path: str,
+        body: Any = None,
+        ok: Ok | None = None,
+        err: Err | None = None,
+        bearer: str | None = None,
+    ) -> None:
+        """One HTTP call to the engine with the token, JSON in and out. ``bearer`` sends another
+        token instead (the overlay picker checks the overlay token with it)."""
+        req = QNetworkRequest(QUrl(self.conn.http_url(path)))
+        token = self.conn.token if bearer is None else bearer
+        req.setRawHeader(b"Authorization", f"Bearer {token}".encode())
+        req.setTransferTimeout(CALL_TIMEOUT_MS)
+        data = QByteArray()
+        if body is not None:
+            req.setHeader(QNetworkRequest.KnownHeaders.ContentTypeHeader, "application/json")
+            data = QByteArray(json.dumps(body).encode())
+        reply = self._net.sendCustomRequest(req, verb.encode(), data)
+
+        def finished() -> None:
+            raw = bytes(reply.readAll().data())
+            failed = reply.error() != QNetworkReply.NetworkError.NoError
+            text = reply.errorString()
+            reply.deleteLater()
+            try:
+                value = json.loads(raw) if raw else None
+            except ValueError:
+                value = None
+            if failed:
+                message = value.get("error") if isinstance(value, dict) else None
+                if isinstance(message, dict):
+                    message = message.get("message")
+                if err:
+                    err(str(message or text))
+            elif ok:
+                ok(value)
+
+        reply.finished.connect(finished)
+
+    def get_layout(self, profile: str, ok: Ok, err: Err) -> None:
+        """The layout JSON stored for ``profile`` (None when there's none)."""
+        self.http(
+            "GET",
+            f"/profiles/{quote(profile, safe='')}/layout",
+            ok=lambda r: ok(r.get("layout") if isinstance(r, dict) else None),
+            err=err,
+        )
+
+    def put_layout(self, profile: str, layout: Any, ok: Ok | None, err: Err | None) -> None:
+        """Stores ``layout`` for ``profile``. The route takes the bare layout, not a wrapper."""
+        self.http("PUT", f"/profiles/{quote(profile, safe='')}/layout", layout, ok, err)
+
+    # ---- events ----
+
+    def layout_key(self) -> str | None:
+        """The layout the booth should show instead of the profile's: the stream type's."""
+        return self.state["stream_type_layout"]
+
+    def on_message(self, m: dict[str, Any]) -> None:
+        """Applies a reply or an event. Public for tests."""
+        call_id = m.get("id")
+        if call_id is not None:
+            p = self._pending.pop(call_id, None)
+            if p is None:
+                return
+            p.timer.stop()
+            p.timer.deleteLater()
+            if m.get("error") is not None:
+                e = m["error"]
+                if p.err:
+                    p.err(str(e.get("message", e) if isinstance(e, dict) else e))
+            elif p.ok:
+                p.ok(m.get("result"))
+            return
+
+        s, d, event = self.state, m.get("data"), m.get("event")
+        if not isinstance(d, dict):
+            d = {}
+        if event == "hello":
+            s["catalog"] = d.get("catalog") or s["catalog"]
+            s["program"] = d.get("program")
+            s["live"] = d.get("live")
+            s["audio"] = d.get("audio")
+            s["status"] = d.get("status")
+            # The engine's own word on what's waiting, whatever this booth saw before.
+            s["sign_in"] = {}
+            self._take_status_sign_ins(s["status"], whole=True)
+            self._take_profiles(d.get("profiles"))
+            st = d.get("stream_type")
+            s["stream_type_layout"] = st.get("layout") if isinstance(st, dict) else None
+            self._take_stream_hello(d.get("stream_events"))
+            se = d.get("stream_events")
+            self._take_alerts(se.get("alerts") if isinstance(se, dict) else None, emit=False)
+            self._take_goals(d.get("goals"), emit=False)
+            # This connection hears about the counts from now on; the reply has them as now.
+            self.call("data.watch", {"keys": list(COUNT_KEYS)}, ok=self._take_counts)
+            # Older engines have no stats: they answer with an error, and `stats` stays None.
+            self.call("stats.get", ok=self._take_stats)
+            # Older engines have no active theme either.
+            self.call("themes.active", ok=self._take_active_theme)
+            self.changed.emit("all")
+        elif event == "program.scene":
+            if s["program"] is not None:
+                s["program"]["scene"] = d.get("scene")
+            self.changed.emit("program")
+        elif event == "live":
+            s["live"] = d
+            self.changed.emit("live")
+        elif event == "preflight":
+            s["preflight"] = d
+            self.changed.emit("preflight")
+        elif event == "audio.strip":
+            for strip in (s["audio"] or {}).get("strips", []):
+                if strip.get("source") == d.get("source"):
+                    strip.update(d)
+            self.changed.emit("audio")
+        elif event == "audio.meters":
+            s["meters"] = d
+            self.changed.emit("meters")
+        elif event == "status":
+            s["status"] = d
+            self._take_status_sign_ins(d)
+            self.changed.emit("status")
+        elif event == "accounts":
+            self._take_sign_in(d)
+        elif event == "stats":
+            self._take_stats(d)
+        elif event == "profile.switched":
+            self._take_profiles(d)
+            self.changed.emit("profile")
+            # The new profile has its own scenes; the event only names the one on air.
+            self.call("program.get", ok=self._take_program)
+        elif event == "stream-type":
+            layout = d.get("layout")
+            if layout != s["stream_type_layout"]:
+                s["stream_type_layout"] = layout
+                self.changed.emit("profile")
+        elif event == "themes.changed":
+            self.changed.emit("themes")
+        elif event == "themes.active":
+            self._take_active_theme(d)
+        elif event == "profile.layout":
+            s["layout_changed"] = d.get("profile")
+            self.changed.emit("layout")
+        elif event == "scene.edited":
+            self.changed.emit("edited")
+            self.call("program.get", ok=self._take_program)
+            self.call("catalog.get", ok=self._take_catalog)
+            # An edit can add or remove an audio source, and with it a mixer strip.
+            self.call("audio.get", ok=self._take_audio)
+        elif event == "import.obs.applied":
+            # An OBS collection came in (booth#58); its scene.edited refreshes the scenes.
+            s["obs_import"] = d
+            self.changed.emit("imported")
+        elif event == "stream.event":
+            if self._add_stream_events([d]):
+                self.changed.emit("stream")
+        elif event == "stream.ack":
+            for ev in s["stream"]["events"]:
+                if ev.get("id") == d.get("id"):
+                    ev["ack"] = bool(d.get("ack"))
+                    self.changed.emit("stream")
+                    break
+        elif event == "stream.removed":
+            if self._remove_stream_events(d):
+                self.changed.emit("stream")
+        elif event == "stream.linked":
+            if self._link_recipients(d):
+                self.changed.emit("stream")
+        elif event == "stream.alerts":
+            self._take_alerts(d)
+        elif event == "data.changed":
+            key = d.get("key")
+            if isinstance(key, str) and key.split(".")[0] + ".*" in COUNT_KEYS:
+                s["counts"][key] = d.get("value")
+                self.changed.emit("counts")
+        elif event == "goals":
+            self._take_goals(d)
+        elif event == "stream.totals":
+            if self._take_totals(d):
+                # Whatever of the new stream came before this, in case it came first.
+                self._fetch_events()
+                self.changed.emit("stream")
+            self.changed.emit("totals")
+
+    # ---- goals (castwright/castwright#224) ----
+
+    def _take_goals(self, d: Any, emit: bool = True) -> None:
+        """``goals.get``'s payload, whole. Anything that isn't one leaves an engine without
+        goals (None)."""
+        if isinstance(d, dict) and isinstance(d.get("goals"), list):
+            self.state["goals"] = {
+                "goals": [g for g in d["goals"] if isinstance(g, dict) and "id" in g],
+                "presets": [p for p in d.get("presets") or [] if isinstance(p, dict)],
+                "rates": d.get("rates") if isinstance(d.get("rates"), dict) else {},
+            }
+        else:
+            self.state["goals"] = None
+        if emit:
+            self.changed.emit("goals")
+
+    def _take_goal(self, g: Any) -> None:
+        """One goal from a ``goals.set`` reply, in case its ``goals`` event is slow."""
+        gs = self.state["goals"]
+        if gs is None or not isinstance(g, dict) or "id" not in g:
+            return
+        for i, old in enumerate(gs["goals"]):
+            if old.get("id") == g["id"]:
+                gs["goals"][i] = g
+                break
+        else:
+            gs["goals"].append(g)
+        self.changed.emit("goals")
+
+    def set_goal(self, spec: dict[str, Any], ok: Ok | None = None, err: Err | None = None) -> None:
+        """``goals.set``: a new goal without ``id``, else that goal replaced. ``ok`` gets the
+        goal as the engine keeps it."""
+
+        def done(r: Any) -> None:
+            g = r.get("goal") if isinstance(r, dict) else None
+            self._take_goal(g)
+            if ok:
+                ok(g)
+
+        self.call("goals.set", spec, ok=done, err=err)
+
+    def reset_goal(self, goal_id: str, ok: Ok | None = None, err: Err | None = None) -> None:
+        """``goals.reset``: back to zero, counting from now. The ``goals`` event redraws."""
+        self.call("goals.reset", {"id": goal_id}, ok=ok, err=err)
+
+    def delete_goal(self, goal_id: str, ok: Ok | None = None, err: Err | None = None) -> None:
+        def done(r: Any) -> None:
+            gs = self.state["goals"]
+            if gs is not None:
+                before = len(gs["goals"])
+                gs["goals"] = [g for g in gs["goals"] if g.get("id") != goal_id]
+                if len(gs["goals"]) != before:
+                    self.changed.emit("goals")
+            if ok:
+                ok(r)
+
+        self.call("goals.delete", {"id": goal_id}, ok=done, err=err)
+
+    # ---- sign-in (castwright/castwright#270) ----
+
+    def sign_in(self, platform: str, err: Err | None = None) -> None:
+        """Starts a sign-in on the engine. The code comes back in the reply and, for every
+        booth, as an ``accounts`` event; both land in ``state["sign_in"]``. The engine keeps
+        the token; the booth never sees one."""
+        self.call(
+            "accounts.sign-in",
+            {"platform": platform},
+            ok=lambda r: self._take_sign_in(r if isinstance(r, dict) else {}, platform),
+            err=err,
+        )
+
+    def cancel_sign_in(self, platform: str, err: Err | None = None) -> None:
+        """Cancels a waiting sign-in. The ``accounts`` event (``cancelled``) closes the code
+        screen on every booth; a reply saying nothing was waiting closes it here."""
+
+        def ok(r: Any) -> None:
+            nothing = isinstance(r, dict) and r.get("cancelled") is False
+            if nothing and self.state["sign_in"].pop(platform, None) is not None:
+                self.changed.emit("accounts")
+
+        self.call("accounts.cancel", {"platform": platform}, ok=ok, err=err)
+
+    @staticmethod
+    def _waiting(d: dict[str, Any]) -> dict[str, Any] | None:
+        code, uri = d.get("user_code"), d.get("verification_uri")
+        if not isinstance(code, str) or not isinstance(uri, str):
+            return None
+        left = d.get("expires_in")
+        left = left if isinstance(left, int | float) and left >= 0 else 0
+        return {
+            "user_code": code,
+            "verification_uri": uri,
+            "expires_in": left,
+            "deadline": time.monotonic() + left,
+            "message": d.get("message") or "",
+        }
+
+    def _take_sign_in(self, d: dict[str, Any], platform: str | None = None) -> None:
+        """An ``accounts`` event, or the reply to ``accounts.sign-in``."""
+        platform = d.get("platform") if isinstance(d.get("platform"), str) else platform
+        if not platform:
+            return
+        s = self.state
+        if d.get("state") == "waiting":
+            w = self._waiting(d)
+            if w is None:
+                return
+            old = s["sign_in"].get(platform)
+            if old and old["user_code"] == w["user_code"]:
+                # The same code again (a second booth asked): its clock hasn't restarted.
+                w["deadline"] = min(old["deadline"], w["deadline"])
+            s["sign_in"][platform] = w
+            s["sign_in_result"].pop(platform, None)
+        else:
+            s["sign_in"].pop(platform, None)
+            s["sign_in_result"][platform] = {
+                "state": str(d.get("state") or "error"),
+                "message": d.get("message") or "",
+                "account": d.get("account"),
+            }
+        self.changed.emit("accounts")
+
+    def _take_status_sign_ins(self, status: Any, whole: bool = False) -> None:
+        """A waiting code from ``status.platforms.<p>.sign_in``, for a booth that connected
+        mid-sign-in. Only the ``accounts`` events (and ``hello``, ``whole``) close one: a
+        ``status`` sent just before the code went out mustn't."""
+        platforms = status.get("platforms") if isinstance(status, dict) else None
+        if not isinstance(platforms, dict):
+            return
+        for platform, p in platforms.items():
+            waiting = p.get("sign_in") if isinstance(p, dict) else None
+            if isinstance(waiting, dict) and (whole or platform not in self.state["sign_in"]):
+                w = self._waiting(waiting)
+                if w is not None:
+                    self.state["sign_in"][platform] = w
+                    if not whole:
+                        self.changed.emit("accounts")
+
+    def _take_active_theme(self, result: Any) -> None:
+        tid = result.get("id") if isinstance(result, dict) else None
+        if isinstance(tid, str) and tid != self.state["active_theme"]:
+            self.state["active_theme"] = tid
+            self.changed.emit("active_theme")
+
+    def _take_stats(self, result: Any) -> None:
+        if isinstance(result, dict):
+            self.state["stats"] = result
+            self.changed.emit("stats")
+
+    def refresh_live(self) -> None:
+        """Asks for ``/live`` again. The ``live`` event only comes when going live changes,
+        but what rides along with it (the YouTube readers and their quota) moves on its own."""
+
+        def took(result: Any) -> None:
+            if isinstance(result, dict):
+                self.state["live"] = result
+                self.changed.emit("live")
+
+        self.call("live.get", ok=took)
+
+    def reset_stats(self, err: Err | None = None) -> None:
+        """Zeroes this session's stats counters on the engine (for every booth)."""
+        self.call("stats.reset", ok=self._take_stats, err=err)
+
+    # ---- stream events ----
+
+    def _take_counts(self, result: Any) -> None:
+        values = result.get("values") if isinstance(result, dict) else None
+        if not isinstance(values, dict):
+            return
+        self.state["counts"] = {k: v.get("value") for k, v in values.items() if isinstance(v, dict)}
+        self.changed.emit("counts")
+
+    def _add_stream_events(self, events: Any, whole: bool = False) -> bool:
+        """Adds the events the list doesn't have yet, keeping it in id order, and replaces the
+        ones it has with the engine's copy (a tick may have changed, or a moderator taken the
+        message). With ``whole``, ``events`` is everything the engine has from its first id to
+        its last (a ``hello`` or a fresh read), so an event in that range it no longer serves
+        was removed while this booth wasn't listening, and goes. True if anything was taken."""
+        if not isinstance(events, list):
+            return False
+        events = [e for e in events if isinstance(e, dict) and isinstance(e.get("id"), int)]
+        st = self.state["stream"]
+        took = added = False
+        if whole and events:
+            ids = {e["id"] for e in events}
+            lo, hi = min(ids), max(ids)
+            kept = [e for e in st["events"] if e["id"] in ids or not lo <= e["id"] <= hi]
+            took = len(kept) != len(st["events"])
+            st["events"] = kept
+        mine = st["events"]
+        by_id = {e.get("id"): e for e in mine}
+        for e in events:
+            took = True
+            have = by_id.get(e["id"])
+            if have is not None:
+                have.clear()
+                have.update(e)
+            else:
+                by_id[e["id"]] = e
+                mine.append(e)
+                added = True
+        if added:
+            mine.sort(key=lambda e: e["id"])
+        return took
+
+    def _remove_stream_events(self, d: Any) -> bool:
+        """A moderator's removal (``stream.removed``): the ``hidden`` events leave the list,
+        and the ``messages`` events lose their text but stay, the way a fresh read shows them
+        (``message_removed``). True if anything here changed."""
+        if not isinstance(d, dict):
+            return False
+        hidden = {i for i in d.get("hidden") or [] if isinstance(i, int)}
+        stripped = {i for i in d.get("messages") or [] if isinstance(i, int)}
+        st = self.state["stream"]
+        before = len(st["events"])
+        st["events"] = [e for e in st["events"] if e.get("id") not in hidden]
+        changed = len(st["events"]) != before
+        for e in st["events"]:
+            if e.get("id") in stripped and not e.get("message_removed"):
+                e.pop("message", None)
+                e["message_removed"] = True
+                changed = True
+        return changed
+
+    def _link_recipients(self, d: Any) -> bool:
+        """``stream.linked``: gift recipients that came before their gift now name it
+        (``gift_of``), the way their own events would have. True if any here changed."""
+        if not isinstance(d, dict) or not isinstance(d.get("gift"), int):
+            return False
+        ids = {i for i in d.get("recipients") or [] if isinstance(i, int)}
+        changed = False
+        for e in self.state["stream"]["events"]:
+            if e.get("id") in ids and e.get("gift_of") != d["gift"]:
+                e["gift_of"] = d["gift"]
+                changed = True
+        return changed
+
+    # ---- the alert queue (castwright/castwright#278) ----
+
+    def _take_alerts(self, d: Any, emit: bool = True) -> None:
+        """The queue's state, from ``hello``, a ``stream.alerts`` event or a reply."""
+        self.state["alerts"] = d if isinstance(d, dict) else None
+        if emit:
+            self.changed.emit("alerts")
+
+    def alerts(self, pause: bool | None = None, skip: bool = False, err: Err | None = None) -> None:
+        """Holds or lets go of the alert queue, or ends the alert on screen, for every
+        client. The reply is the new state; the event that follows says the same."""
+        params: dict[str, Any] = {}
+        if pause is not None:
+            params["pause"] = pause
+        if skip:
+            params["skip"] = True
+        self.call("stream-events.alerts", params, ok=self._take_alerts, err=err)
+
+    def replay_alert(self, event_id: int, err: Err | None = None) -> None:
+        """Plays a hit list event's alert again. The engine never records or counts it."""
+        self.call("stream-events.replay", {"id": event_id}, ok=self._take_alerts, err=err)
+
+    def _take_totals(self, d: dict[str, Any]) -> bool:
+        """The totals and leaderboards. True when a new stream started: its hit list starts
+        empty. One that ends keeps its list, so there's still time to thank people."""
+        st = self.state["stream"]
+        session = d.get("session")
+        new = session is not None and session != st["session"]
+        if new:
+            st["events"] = []
+        st["session"] = session
+        st["totals"] = d.get("totals")
+        st["leaderboard"] = d.get("leaderboard") or []
+        st["all_time"] = d.get("all_time") or []
+        return new
+
+    def _take_stream_hello(self, snap: Any) -> None:
+        """``hello``'s stream events. On a reconnect to the same stream the list keeps what
+        it has, and a fresh ``stream-events.get`` fills the gap the hello's last 50 may not
+        cover and drops what a moderator removed meanwhile."""
+        if not isinstance(snap, dict):
+            self.state["stream"] = empty_stream()
+            return
+        st = self.state["stream"]
+        same = snap.get("session") == st["session"]
+        last = max((e["id"] for e in st["events"]), default=None)
+        if not same:
+            st["events"] = []
+        self._take_totals(snap)
+        live = snap.get("session") is not None
+        self._add_stream_events(snap.get("events"), whole=live)
+        if same and last is not None and live:
+            self._fetch_events()
+
+    def _fetch_events(self) -> None:
+        """The engine's newest events, up to :data:`GAP_LIMIT`, as a fresh read."""
+        session = self.state["stream"]["session"]
+
+        def ok(result: Any) -> None:
+            st = self.state["stream"]
+            if not isinstance(result, dict) or session != result.get("session"):
+                return
+            if session == st["session"] and self._add_stream_events(
+                result.get("events"), whole=True
+            ):
+                self.changed.emit("stream")
+
+        self.call("stream-events.get", {"limit": GAP_LIMIT}, ok=ok)
+
+    def ack_stream_event(self, event_id: int, ack: bool, err: Err | None = None) -> None:
+        """Ticks an event off the hit list (or back on), here at once and then everywhere
+        through the engine. A test event off air isn't kept by the engine, so its tick stays
+        here only; any other refusal puts the tick back."""
+        ev = next((e for e in self.state["stream"]["events"] if e.get("id") == event_id), None)
+        if ev is None:
+            return
+        before = bool(ev.get("ack"))
+        ev["ack"] = ack
+        self.changed.emit("stream")
+
+        def failed(why: str) -> None:
+            if ev.get("test") and self.state["stream"]["session"] is None:
+                return
+            ev["ack"] = before
+            self.changed.emit("stream")
+            if err:
+                err(why)
+
+        self.call("stream-events.ack", {"id": event_id, "ack": ack}, err=failed)
+
+    def _take_audio(self, audio: Any) -> None:
+        if isinstance(audio, dict) and isinstance(audio.get("strips"), list):
+            self.state["audio"] = audio
+            self.changed.emit("audio")
+
+    def _take_profiles(self, p: Any) -> None:
+        if not isinstance(p, dict):
+            self.state["profile"] = None
+            return
+        self.state["profile"] = p.get("active")
+        if isinstance(p.get("profiles"), list):
+            self.state["profiles"] = [
+                {"id": x.get("id"), "name": x.get("name") or x.get("id")}
+                for x in p["profiles"]
+                if isinstance(x, dict) and x.get("id")
+            ]
+
+    def _take_program(self, program: Any) -> None:
+        if program:
+            self.state["program"] = program
+            self.changed.emit("program")
+
+    def _take_catalog(self, catalog: Any) -> None:
+        if catalog:
+            self.state["catalog"] = catalog
+            self.changed.emit("program")
+
+    # ---- names ----
+
+    def unit_name(self, unit_id: str) -> str:
+        for u in self.state["catalog"].get("units", []):
+            if u.get("id") == unit_id:
+                return u.get("name") or unit_id
+        return unit_id
+
+    def scene_name(self, scene_id: str) -> str:
+        for sc in self.state["catalog"].get("scenes", []):
+            if sc.get("id") == scene_id:
+                return sc.get("name") or scene_id
+        return scene_id

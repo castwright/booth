@@ -7,9 +7,9 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtNetwork import QHostAddress
 from PySide6.QtWebSockets import QWebSocketServer
 
-from castwright_desk import engine as engine_mod
-from castwright_desk.connection import Connection
-from castwright_desk.engine import OPEN, RECONNECTING, UNAUTHORIZED, Engine
+from castwright_booth import engine as engine_mod
+from castwright_booth.connection import Connection
+from castwright_booth.engine import OPEN, RECONNECTING, UNAUTHORIZED, Engine
 from conftest import FakeSocket
 
 CONN = Connection("http://127.0.0.1:1", "tok")

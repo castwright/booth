@@ -1,4 +1,4 @@
-"""The bundles' cleanup_paths (castwright/desk#56) never drop what the desk uses.
+"""The bundles' cleanup_paths (castwright/booth#56) never drop what the booth uses.
 
 Briefcase removes these globs from the macOS app and the .deb. Built bundles are also
 checked in CI by scripts/check-qt-links.py; this catches the cheap mistakes first: a new
@@ -13,9 +13,9 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SRC = ROOT / "src" / "castwright_desk"
+SRC = ROOT / "src" / "castwright_booth"
 
-#: What Qt WebEngine, the QML scenes and the platform plugins link, beyond what the desk
+#: What Qt WebEngine, the QML scenes and the platform plugins link, beyond what the booth
 #: imports itself (otool -L / DT_NEEDED on PySide6 6.12).
 LINKED = [
     "Concurrent",
@@ -74,7 +74,7 @@ def cleanup_paths() -> list[str]:
 
 
 def imported_modules() -> set[str]:
-    """Qt modules the desk's Python imports and its QML scenes use."""
+    """Qt modules the booth's Python imports and its QML scenes use."""
     names = set()
     for f in SRC.rglob("*.py"):
         names |= set(re.findall(r"PySide6\.Qt(\w+)", f.read_text()))
@@ -109,8 +109,8 @@ def kept_paths() -> list[str]:
     return paths
 
 
-def test_the_desk_imports_what_the_list_expects():
-    # A new module here needs its dependencies checked before it ships (desk#56).
+def test_the_booth_imports_what_the_list_expects():
+    # A new module here needs its dependencies checked before it ships (booth#56).
     assert imported_modules() == {
         "Core",
         "Gui",

@@ -23,10 +23,10 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import Qt
 
-from castwright_desk.connection import Connection
-from castwright_desk.engine import OPEN, RECONNECTING, UNAUTHORIZED, Engine
-from castwright_desk.layouts import QT_KEY, qt_state
-from castwright_desk.window import MainWindow
+from castwright_booth.connection import Connection
+from castwright_booth.engine import OPEN, RECONNECTING, UNAUTHORIZED, Engine
+from castwright_booth.layouts import QT_KEY, qt_state
+from castwright_booth.window import MainWindow
 
 BINARY = os.environ.get("CASTWRIGHT_TEST_ENGINE", "")
 pytestmark = pytest.mark.skipif(
@@ -219,7 +219,7 @@ def test_a_window_saves_restores_and_follows(qtbot, owner, engine, settings):
     qtbot.waitUntil(lambda: qt_state(stored()) == w.save_state(), timeout=5000)
     assert stored()["grid"] == {"x": 1}
 
-    # A fresh desk opens the same way.
+    # A fresh booth opens the same way.
     w2 = MainWindow(settings=settings)
     qtbot.addWidget(w2)
     w2.show()
@@ -229,7 +229,7 @@ def test_a_window_saves_restores_and_follows(qtbot, owner, engine, settings):
         timeout=10_000,
     )
 
-    # Another desk (curl, here) changes the layout: both follow it.
+    # Another booth (curl, here) changes the layout: both follow it.
     other = MainWindow(settings=settings)
     qtbot.addWidget(other)
     other.docks["mixer"].setFloating(True)
@@ -288,10 +288,10 @@ def test_the_panels_read_switch_and_come_back(qtbot, settings, engine):
 def test_themes_list_check_install_and_keep_on_a_real_engine(
     qtbot, owner, engine, settings, qapp, monkeypatch
 ):
-    from castwright_desk.themes_ui import DeskThemes, ThemeDialog
+    from castwright_booth.themes_ui import BoothThemes, ThemeDialog
 
     e, _ = connected(qtbot, owner, engine.conn)
-    themes = DeskThemes(qapp, settings)
+    themes = BoothThemes(qapp, settings)
     d = ThemeDialog(themes, e)
     qtbot.addWidget(d)
     qtbot.waitUntil(lambda: d.list.count() >= 2, timeout=5000)
@@ -327,10 +327,10 @@ def test_the_token_editor_saves_a_copy_on_a_real_engine(qtbot, owner, engine, se
 
     from PySide6.QtGui import QColor
 
-    from castwright_desk.themes_ui import DeskThemes, ThemeDialog
+    from castwright_booth.themes_ui import BoothThemes, ThemeDialog
 
     e, _ = connected(qtbot, owner, engine.conn)
-    themes = DeskThemes(qapp, settings)
+    themes = BoothThemes(qapp, settings)
     d = ThemeDialog(themes, e)
     qtbot.addWidget(d)
     qtbot.waitUntil(lambda: d.list.currentItem() is not None, timeout=5000)
@@ -342,7 +342,7 @@ def test_the_token_editor_saves_a_copy_on_a_real_engine(qtbot, owner, engine, se
     ed.author.setText("Tester")
     ed.author.textEdited.emit("Tester")
     # Every one of the engine's tokens is there to edit.
-    from castwright_desk.theme import COLORS, FONTS
+    from castwright_booth.theme import COLORS, FONTS
 
     assert len(ed.fields) == len(COLORS) + len(FONTS) + 2 + 2
     assert ed.groups["On stream"].isAncestorOf(ed.fields[("colors", "twitch")])
@@ -368,11 +368,11 @@ def test_the_token_editor_saves_a_copy_on_a_real_engine(qtbot, owner, engine, se
 
 
 def test_use_on_stream_sets_the_engines_active_theme(qtbot, owner, engine, settings, qapp):
-    from castwright_desk.themes_ui import ON_STREAM_MARK, DeskThemes, ThemeDialog
+    from castwright_booth.themes_ui import ON_STREAM_MARK, BoothThemes, ThemeDialog
 
     e, changes = connected(qtbot, owner, engine.conn)
     qtbot.waitUntil(lambda: e.state["active_theme"] == "dark", timeout=5000)
-    themes = DeskThemes(qapp, settings)
+    themes = BoothThemes(qapp, settings)
     d = ThemeDialog(themes, e)
     qtbot.addWidget(d)
     qtbot.waitUntil(lambda: d.list.count() >= 2, timeout=5000)

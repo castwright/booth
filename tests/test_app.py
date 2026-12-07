@@ -1,6 +1,6 @@
-from castwright_desk import __version__
-from castwright_desk.app import APP_ID, make_app
-from castwright_desk.window import MainWindow
+from castwright_booth import __version__
+from castwright_booth.app import APP_ID, make_app
+from castwright_booth.window import MainWindow
 
 
 def test_the_app_identifies_itself_for_window_rules(qapp):

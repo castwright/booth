@@ -1,10 +1,10 @@
-"""Stream totals and the gifter leaderboard (desk#27), against a fake engine."""
+"""Stream totals and the gifter leaderboard (booth#27), against a fake engine."""
 
 import pytest
 
-from castwright_desk.panels import TotalsPanel, make_panel
-from castwright_desk.panels.totals import money_text, raids_text, tile_values, viewers_text
-from castwright_desk.window import MainWindow
+from castwright_booth.panels import TotalsPanel, make_panel
+from castwright_booth.panels.totals import money_text, raids_text, tile_values, viewers_text
+from castwright_booth.window import MainWindow
 from test_hitlist import hello
 from test_panels import Rig
 
@@ -81,7 +81,7 @@ def test_the_leaderboard_ranks_this_stream_and_all_time(panel, settings, rig):
     assert gifters(panel) == ["GenerousGrace", "MegaGifter"]
     panel.board_buttons["all_time"].click()
     assert gifters(panel) == ["OldFriend", "GenerousGrace", "MegaGifter"]
-    # Remembered on this desk.
+    # Remembered on this booth.
     again = TotalsPanel(settings)
     rig.qtbot.addWidget(again)
     assert again.board == "all_time"
@@ -132,7 +132,7 @@ def test_the_window_has_stream_totals(qtbot, settings):
 
 
 def test_a_removed_user_leaves_the_leaderboard(rig, settings):
-    # The recorded frames of a moderator's removal (desk#40): the hidden user leaves the
+    # The recorded frames of a moderator's removal (booth#40): the hidden user leaves the
     # boards, and the gift total stays.
     from test_hitlist import FRAMES
 

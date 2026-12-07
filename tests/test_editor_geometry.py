@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from castwright_desk.editor import geometry as g
-from castwright_desk.editor.geometry import Rect
+from castwright_booth.editor import geometry as g
+from castwright_booth.editor.geometry import Rect
 
 CANVAS = {"width": 1920, "height": 1080, "fps": 30}
 

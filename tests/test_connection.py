@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from castwright_desk.connection import (
+from castwright_booth.connection import (
     KEYRING_SERVICE,
     Connection,
     ConnectionStore,
@@ -47,8 +47,8 @@ def test_the_environment_skips_the_keyring(tmp_path, keyring_fake):
     token = tmp_path / "token"
     token.write_text("bench-token\n")
     env = {
-        "CASTWRIGHT_DESK_URL": "http://127.0.0.1:4499/",
-        "CASTWRIGHT_DESK_TOKEN_FILE": str(token),
+        "CASTWRIGHT_BOOTH_URL": "http://127.0.0.1:4499/",
+        "CASTWRIGHT_BOOTH_TOKEN_FILE": str(token),
     }
     assert from_env(env) == Connection("http://127.0.0.1:4499", "bench-token")
     store = ConnectionStore(tmp_path / "cfg", keyring_fake)
@@ -56,13 +56,24 @@ def test_the_environment_skips_the_keyring(tmp_path, keyring_fake):
     assert keyring_fake.entries == {}
 
 
+def test_the_names_from_before_the_rename_still_work(tmp_path):
+    token = tmp_path / "token"
+    token.write_text("old\n")
+    old = {"CASTWRIGHT_DESK_URL": "http://e:1", "CASTWRIGHT_DESK_TOKEN_FILE": str(token)}
+    assert from_env(old) == Connection("http://e:1", "old")
+    # The booth's names win, and the token file comes from the same pair as the URL.
+    both = {**old, "CASTWRIGHT_BOOTH_URL": "http://b:2"}
+    assert from_env(both) == Connection("http://b:2", "")
+
+
 def test_a_missing_token_file_says_so(tmp_path):
-    env = {"CASTWRIGHT_DESK_URL": "http://e:1", "CASTWRIGHT_DESK_TOKEN_FILE": str(tmp_path / "x")}
+    env = {"CASTWRIGHT_BOOTH_URL": "http://e:1", "CASTWRIGHT_BOOTH_TOKEN_FILE": str(tmp_path / "x")}
     with pytest.raises(SavedConnectionError, match="x"):
         from_env(env)
 
 
 def test_no_url_in_the_environment_means_none():
+    assert from_env({"CASTWRIGHT_BOOTH_TOKEN_FILE": "/nope"}) is None
     assert from_env({"CASTWRIGHT_DESK_TOKEN_FILE": "/nope"}) is None
 
 

@@ -1,6 +1,6 @@
 """Splitting the engine's /preview multipart stream into JPEGs."""
 
-from castwright_desk.mjpeg import MjpegParser, boundary_of
+from castwright_booth.mjpeg import MjpegParser, boundary_of
 
 
 def part(body: bytes, boundary: str = "cwframe", length: bool = True) -> bytes:

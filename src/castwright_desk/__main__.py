@@ -1,5 +1,8 @@
+"""``python -m castwright_desk``: starts the booth (what the installed app runs)."""
+
 import sys
 
-from .app import main
+from castwright_booth.app import main
 
-sys.exit(main())
+if __name__ == "__main__":
+    sys.exit(main())
