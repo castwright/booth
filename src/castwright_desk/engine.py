@@ -51,6 +51,9 @@ def empty_state() -> dict[str, Any]:
         "live": None,
         "audio": None,
         "status": None,
+        # The Stats dock's numbers (`stats.get`, then a `stats` event every second). None
+        # until an engine that has them answers.
+        "stats": None,
         "meters": {},
         "preflight": None,
         # The active profile's id, and the profiles the engine has ({id, name}).
@@ -358,6 +361,8 @@ class Engine(QObject):
             self._take_stream_hello(d.get("stream_events"))
             # This connection hears about the counts from now on; the reply has them as now.
             self.call("data.watch", {"keys": list(COUNT_KEYS)}, ok=self._take_counts)
+            # Older engines have no stats: they answer with an error, and `stats` stays None.
+            self.call("stats.get", ok=self._take_stats)
             self.changed.emit("all")
         elif event == "program.scene":
             if s["program"] is not None:
@@ -380,6 +385,8 @@ class Engine(QObject):
         elif event == "status":
             s["status"] = d
             self.changed.emit("status")
+        elif event == "stats":
+            self._take_stats(d)
         elif event == "profile.switched":
             self._take_profiles(d)
             self.changed.emit("profile")
@@ -421,6 +428,15 @@ class Engine(QObject):
                 self._fetch_events({})
                 self.changed.emit("stream")
             self.changed.emit("totals")
+
+    def _take_stats(self, result: Any) -> None:
+        if isinstance(result, dict):
+            self.state["stats"] = result
+            self.changed.emit("stats")
+
+    def reset_stats(self, err: Err | None = None) -> None:
+        """Zeroes this session's stats counters on the engine (for every desk)."""
+        self.call("stats.reset", ok=self._take_stats, err=err)
 
     # ---- stream events ----
 

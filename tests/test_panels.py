@@ -365,8 +365,12 @@ def test_stats_show_clocks_fps_cpu_and_gpu(rig):
     assert texts == {
         "On air": "off air",
         "Recording": "not recording",
-        "Program": "30 fps",
         "CPU": "13 %",
+        "Memory": "—",
+        "Disk free": "",
+        "FPS": "30 fps",
+        "Render time": "—",
+        "Missed frames": "—",
     }
     assert panel.gauge.isVisible()
     assert panel.gauge.text == "GPU memory 3.0 / 8.0 GB"
