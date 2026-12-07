@@ -4,9 +4,12 @@ Up top, this stream's numbers: live viewers per platform, follows, subs, members
 Super Chat and tip money per currency, and raids. Under them, who gifted the most subs and
 memberships, this stream or all time, both platforms ranked together.
 
-Everything comes from the engine as it changes: ``stream.totals`` for the stream, and the
-``viewers.*``, ``subs.*`` and ``followers.*`` data keys for the counts. Nothing polls. Test
-events never reach these numbers.
+Between them, the goals (:mod:`.goals`): each one's progress, and a form to make, change, reset
+or delete them.
+
+Everything comes from the engine as it changes: ``stream.totals`` for the stream, the
+``viewers.*``, ``subs.*`` and ``followers.*`` data keys for the counts, and ``goals`` for the
+goals. Nothing polls. Test events never reach these numbers.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ from PySide6.QtWidgets import (
 
 from .base import PanelWidget, color, muted_label
 from .format import money
+from .goals import GoalsSection
 from .hitlist import BADGES
 
 #: The tiles: (id, caption, kinds counted). ``gifts`` and ``bits`` come from their own totals.
@@ -141,7 +145,7 @@ def badge(platform: str) -> QLabel:
 
 
 class TotalsPanel(PanelWidget):
-    redraw_on = ("totals", "counts")
+    redraw_on = ("totals", "counts", "goals")
 
     def __init__(self, settings: QSettings | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -183,6 +187,8 @@ class TotalsPanel(PanelWidget):
         extra.addWidget(self.raids, 1, 1)
         extra.setColumnStretch(1, 1)
 
+        self.goals = GoalsSection(self)
+
         seg = QButtonGroup(self)
         seg.setExclusive(True)
         bar = QHBoxLayout()
@@ -210,13 +216,9 @@ class TotalsPanel(PanelWidget):
         self.rows.setColumnStretch(2, 1)
         self.board_empty = muted_label()
         self.board_empty.setObjectName("totals-board-empty")
+        # One scroll for the lot: goals and their form can make the panel tall.
         inner = QWidget()
-        inner_col = self.column(inner, margins=0)
-        inner_col.addWidget(self.rows_host)
-        inner_col.addWidget(self.board_empty)
-        inner_col.addStretch(1)
-
-        col = self.column(self)
+        col = self.column(inner, margins=0)
         col.addWidget(self.heading)
         row = QHBoxLayout()
         row.addWidget(muted_label("Viewers"))
@@ -226,8 +228,14 @@ class TotalsPanel(PanelWidget):
         col.addLayout(grid)
         col.addLayout(extra)
         col.addSpacing(6)
+        col.addWidget(self.goals)
+        col.addSpacing(6)
         col.addLayout(bar)
-        col.addWidget(self.scrolled(inner), 1)
+        col.addWidget(self.rows_host)
+        col.addWidget(self.board_empty)
+        col.addStretch(1)
+        outer = self.column(self)
+        outer.addWidget(self.scrolled(inner), 1)
         self.board_rows: list[tuple[str, str, int]] = []
         #: The name labels of the rows shown, best first.
         self.gifter_labels: list[QLabel] = []
@@ -240,6 +248,10 @@ class TotalsPanel(PanelWidget):
         self.render("totals")
 
     def render(self, change: str = "all") -> None:
+        if change in ("all", "phase", "goals"):
+            self.goals.render()
+        if change == "goals":
+            return
         st = self.state.get("stream") or {}
         counts = self.state.get("counts") or {}
         totals = st.get("totals")

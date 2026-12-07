@@ -401,7 +401,12 @@ class OverlayDialog(QDialog):
         parent: QWidget | None = None,
         preview_factory: PreviewFactory | None = web_preview,
         drop: Callable[[QWidget], None] = drop_preview,
+        select: tuple[str, Mapping[str, Any]] | None = None,
+        can_add: bool = True,
     ) -> None:
+        """``select`` opens on that page (by name) with those option values filled in, as the
+        totals panel's goals do. Without ``can_add`` (no scene open to add it to), only Copy
+        URL is offered."""
         super().__init__(parent)
         self.setWindowTitle("Add an overlay")
         self.setMinimumWidth(820)
@@ -417,6 +422,8 @@ class OverlayDialog(QDialog):
         self._preview_factory = preview_factory
         self._drop = drop
         self.preview: QWidget | None = None
+        self._select = select
+        self._can_add = can_add
 
         row = QHBoxLayout(self)
         left = QVBoxLayout()
@@ -505,6 +512,8 @@ class OverlayDialog(QDialog):
         buttons.addWidget(cancel)
         buttons.addWidget(self.add_btn)
         left.addLayout(buttons)
+        if not can_add:
+            self.add_btn.setToolTip("Open a scene in the scene editor to add this to it")
 
         right = QVBoxLayout()
         row.addLayout(right, 2)
@@ -537,7 +546,16 @@ class OverlayDialog(QDialog):
         self.page_box.blockSignals(False)
         if not self.pages:
             self.status.setText("This engine serves no overlay pages.")
+        if self._select is not None:
+            i = self.page_box.findData(self._select[0])
+            if i >= 0:
+                self.page_box.setCurrentIndex(i)
         self._draw_form()
+        if self._select is not None:
+            p = self.page()
+            if p is not None and p.name == self._select[0]:
+                self.set_values(self._select[1])
+            self._select = None
 
     def _index_failed(self, why: str) -> None:
         self.status.setText(f"Couldn't read the engine's overlay pages: {why}")
@@ -629,6 +647,21 @@ class OverlayDialog(QDialog):
                 out[k] = w.text()
         return out
 
+    def set_values(self, values: Mapping[str, Any]) -> None:
+        """Fills the form's options from ``values``; unknown names are skipped."""
+        for k, v in values.items():
+            w = self.inputs.get(k)
+            if isinstance(w, QSpinBox):
+                w.setValue(int(v))
+            elif isinstance(w, QComboBox):
+                i = w.findData(v)
+                if i >= 0:
+                    w.setCurrentIndex(i)
+            elif isinstance(w, QCheckBox):
+                w.setChecked(bool(v))
+            elif isinstance(w, QLineEdit):
+                w.setText(str(v))
+
     def url(self) -> str | None:
         """The page's URL with the token, or None until there's a page and a token."""
         p = self.page()
@@ -644,7 +677,7 @@ class OverlayDialog(QDialog):
 
     def _refresh_buttons(self) -> None:
         ready = self.url() is not None and self.problem in (None, "")
-        self.add_btn.setEnabled(ready)
+        self.add_btn.setEnabled(ready and self._can_add)
         self.copy_btn.setEnabled(ready)
 
     # ---- checking and the preview ----
