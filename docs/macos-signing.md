@@ -22,22 +22,26 @@ What the job does with a certificate:
    ticket, and fails the job unless `spctl -a -vv -t exec` accepts the app.
 
 Signing without the notary secrets gives a signed but un-notarized build and a
-warning in the run. Gatekeeper still refuses that one, so set all six.
+warning in the run. Gatekeeper still refuses that one, so set all five.
 
 ## The secrets
 
 Repository secrets on castwright/desk (Settings › Secrets and variables ›
 Actions). Releases pick them up through `secrets: inherit` in
-`release-please.yml` and `release-assets.yml`.
+`release-please.yml` and `release-assets.yml`. The names follow Tauri's, so the
+same 1Password items can feed any Castwright repo that signs for macOS.
 
 | Secret | What it holds | Where it comes from |
 |---|---|---|
-| `MACOS_SIGN_CERT_P12` | The Developer ID Application certificate and its private key, as a `.p12`, base64-encoded | developer.apple.com › Certificates, IDs & Profiles › Certificates › **Developer ID Application**. Export it from Keychain Access (the certificate with its key, File › Export Items… › `.p12`) |
-| `MACOS_SIGN_CERT_PASSWORD` | The password set when exporting that `.p12` | You chose it at export |
-| `MACOS_TEAM_ID` | The 10-character Team ID, used to pick the identity out of the `.p12` | developer.apple.com › Account › Membership details › **Team ID**. It's also the bit in parentheses in the certificate's name |
-| `MACOS_NOTARY_KEY_ID` | The App Store Connect API key's ID | appstoreconnect.apple.com › Users and Access › Integrations › App Store Connect API › **Team Keys**. Make a key with the **Developer** role; its Key ID is in the list |
-| `MACOS_NOTARY_ISSUER_ID` | The issuer ID for that key | The same page, above the key list (**Issuer ID**) |
-| `MACOS_NOTARY_KEY_P8` | The key itself: the contents of `AuthKey_<KEYID>.p8` | Downloaded once, when the key is made. Apple won't let you download it again |
+| `APPLE_CERTIFICATE` | The Developer ID Application certificate and its private key, as a `.p12`, base64-encoded | developer.apple.com › Certificates, IDs & Profiles › Certificates › **Developer ID Application**. Export it from Keychain Access (the certificate with its key, File › Export Items… › `.p12`) |
+| `APPLE_CERTIFICATE_PASSWORD` | The password set when exporting that `.p12` | You chose it at export |
+| `APPLE_API_KEY` | The App Store Connect API key's ID (not the key itself) | appstoreconnect.apple.com › Users and Access › Integrations › App Store Connect API › **Team Keys**. Make a key with the **Developer** role; its Key ID is in the list |
+| `APPLE_API_ISSUER` | The issuer ID for that key | The same page, above the key list (**Issuer ID**) |
+| `APPLE_API_KEY_P8` | The key itself: the contents of `AuthKey_<KEYID>.p8` | Downloaded once, when the key is made. Apple won't let you download it again |
+
+The `.p12` should hold exactly one Developer ID Application identity. The job
+loads it into a throwaway keychain and signs with the one it finds there, so
+no Team ID secret is needed.
 
 An API key instead of an Apple ID and app-specific password: it isn't tied to
 a person's login or 2FA, and it can be revoked on its own.
@@ -48,47 +52,44 @@ Run these yourself. Each one pipes the value from `op` straight into
 `gh secret set`, which reads it from stdin, so it never lands in your shell
 history, the terminal or a file. Swap the `<vault>`, `<item>` and `<field>`
 placeholders for wherever each value lives. `-n` stops `op read` adding a
-newline to the value.
+newline to the value. Setting a secret again replaces it, which is also how to
+rotate one.
 
 ```bash
-op read -n "op://<vault>/<item>/<field>" | gh secret set MACOS_TEAM_ID -R castwright/desk
+op read -n "op://<vault>/<item>/<field>" | gh secret set APPLE_CERTIFICATE_PASSWORD -R castwright/desk
 ```
 
 ```bash
-op read -n "op://<vault>/<item>/<field>" | gh secret set MACOS_SIGN_CERT_PASSWORD -R castwright/desk
+op read -n "op://<vault>/<item>/<field>" | gh secret set APPLE_API_KEY -R castwright/desk
 ```
 
 ```bash
-op read -n "op://<vault>/<item>/<field>" | gh secret set MACOS_NOTARY_KEY_ID -R castwright/desk
-```
-
-```bash
-op read -n "op://<vault>/<item>/<field>" | gh secret set MACOS_NOTARY_ISSUER_ID -R castwright/desk
+op read -n "op://<vault>/<item>/<field>" | gh secret set APPLE_API_ISSUER -R castwright/desk
 ```
 
 The `.p8`, if it's a 1Password Document:
 
 ```bash
-op document get "<item>" --vault "<vault>" | gh secret set MACOS_NOTARY_KEY_P8 -R castwright/desk
+op document get "<item>" --vault "<vault>" | gh secret set APPLE_API_KEY_P8 -R castwright/desk
 ```
 
 …or a file attached to an item:
 
 ```bash
-op read "op://<vault>/<item>/<file name>.p8" | gh secret set MACOS_NOTARY_KEY_P8 -R castwright/desk
+op read "op://<vault>/<item>/<file name>.p8" | gh secret set APPLE_API_KEY_P8 -R castwright/desk
 ```
 
 The `.p12` is binary, so base64 it on the way (macOS `base64` doesn't wrap
 lines). As a Document:
 
 ```bash
-op document get "<item>" --vault "<vault>" | base64 | gh secret set MACOS_SIGN_CERT_P12 -R castwright/desk
+op document get "<item>" --vault "<vault>" | base64 | gh secret set APPLE_CERTIFICATE -R castwright/desk
 ```
 
 …or as an attachment:
 
 ```bash
-op read "op://<vault>/<item>/<file name>.p12" | base64 | gh secret set MACOS_SIGN_CERT_P12 -R castwright/desk
+op read "op://<vault>/<item>/<file name>.p12" | base64 | gh secret set APPLE_CERTIFICATE -R castwright/desk
 ```
 
 Check the names landed (values are never shown):
@@ -146,7 +147,7 @@ uvx --from briefcase python scripts/macos-dmg.py build/castwright-desk/macos/app
 them in its output:
 
 ```bash
-MACOS_NOTARY_KEY_ID="op://<vault>/<item>/<field>" MACOS_NOTARY_ISSUER_ID="op://<vault>/<item>/<field>" MACOS_NOTARY_KEY_P8="op://<vault>/<item>/<field>" op run -- scripts/macos-notarize.sh dist/Castwright-local.dmg
+APPLE_API_KEY="op://<vault>/<item>/<field>" APPLE_API_ISSUER="op://<vault>/<item>/<field>" APPLE_API_KEY_P8="op://<vault>/<item>/<field>" op run -- scripts/macos-notarize.sh dist/Castwright-local.dmg
 ```
 
 `--dry-run` on `macos-sign.py` prints the signing order and signs nothing.

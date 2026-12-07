@@ -6,15 +6,15 @@
 #
 # Authenticates with an App Store Connect API key, read from the environment
 # (docs/macos-signing.md):
-#   MACOS_NOTARY_KEY_ID     the key's ID
-#   MACOS_NOTARY_ISSUER_ID  the issuer ID on the same page
-#   MACOS_NOTARY_KEY_P8     the .p8 file's contents
+#   APPLE_API_KEY     the key's ID
+#   APPLE_API_ISSUER  the issuer ID on the same page
+#   APPLE_API_KEY_P8  the .p8 file's contents
 # The key is written to a private temporary file for notarytool and removed
 # on exit. Nothing here prints it.
 set -euo pipefail
 
 dmg=${1:?usage: macos-notarize.sh DMG}
-: "${MACOS_NOTARY_KEY_ID:?not set}" "${MACOS_NOTARY_ISSUER_ID:?not set}" "${MACOS_NOTARY_KEY_P8:?not set}"
+: "${APPLE_API_KEY:?not set}" "${APPLE_API_ISSUER:?not set}" "${APPLE_API_KEY_P8:?not set}"
 
 work=$(mktemp -d)
 mnt=""
@@ -24,9 +24,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-key="$work/AuthKey_${MACOS_NOTARY_KEY_ID}.p8"
-(umask 077 && printf '%s\n' "$MACOS_NOTARY_KEY_P8" > "$key")
-auth=(--key "$key" --key-id "$MACOS_NOTARY_KEY_ID" --issuer "$MACOS_NOTARY_ISSUER_ID")
+key="$work/AuthKey_${APPLE_API_KEY}.p8"
+(umask 077 && printf '%s\n' "$APPLE_API_KEY_P8" > "$key")
+auth=(--key "$key" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER")
 
 echo "Submitting $dmg for notarization (usually a few minutes)..."
 xcrun notarytool submit "$dmg" "${auth[@]}" --wait --timeout 1h --output-format json \

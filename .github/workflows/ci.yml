@@ -173,8 +173,8 @@ jobs:
       QT_QPA_PLATFORM: offscreen
       APP: build/castwright-desk/macos/app/Castwright.app
       # Booleans as strings: a step's `if` can't read secrets directly.
-      SIGNING: ${{ secrets.MACOS_SIGN_CERT_P12 != '' && secrets.MACOS_SIGN_CERT_PASSWORD != '' && secrets.MACOS_TEAM_ID != '' }}
-      NOTARIZING: ${{ secrets.MACOS_NOTARY_KEY_ID != '' && secrets.MACOS_NOTARY_ISSUER_ID != '' && secrets.MACOS_NOTARY_KEY_P8 != '' }}
+      SIGNING: ${{ secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' }}
+      NOTARIZING: ${{ secrets.APPLE_API_KEY != '' && secrets.APPLE_API_ISSUER != '' && secrets.APPLE_API_KEY_P8 != '' }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -217,17 +217,16 @@ jobs:
         id: cert
         if: env.SIGNING == 'true'
         env:
-          MACOS_SIGN_CERT_P12: ${{ secrets.MACOS_SIGN_CERT_P12 }}
-          MACOS_SIGN_CERT_PASSWORD: ${{ secrets.MACOS_SIGN_CERT_PASSWORD }}
-          MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
         run: |
           kc="$RUNNER_TEMP/signing.keychain-db"
           kcpass=$(uuidgen)
           security create-keychain -p "$kcpass" "$kc"
           security set-keychain-settings -lut 21600 "$kc"
           security unlock-keychain -p "$kcpass" "$kc"
-          (umask 077 && printf '%s' "$MACOS_SIGN_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12")
-          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$MACOS_SIGN_CERT_PASSWORD" -T /usr/bin/codesign
+          (umask 077 && printf '%s' "$APPLE_CERTIFICATE" | tr -d ' \r\n' | base64 --decode > "$RUNNER_TEMP/cert.p12")
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           rm -f "$RUNNER_TEMP/cert.p12"
           # The Developer ID intermediate, in case the .p12 doesn't carry it.
           curl -fsSL -o "$RUNNER_TEMP/DeveloperIDG2CA.cer" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
@@ -235,10 +234,11 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k "$kcpass" "$kc" > /dev/null
           # shellcheck disable=SC2046 # one keychain path per word
           security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          # The keychain holds only this certificate, so there's one to find.
           identity=$(security find-identity -v -p codesigning "$kc" \
-            | awk -v team="($MACOS_TEAM_ID)" '/Developer ID Application/ && index($0, team) {print $2; exit}')
+            | awk '/Developer ID Application/ {print $2; exit}')
           if [ -z "$identity" ]; then
-            echo "No Developer ID Application identity for the team in the certificate"
+            echo "No Developer ID Application identity in APPLE_CERTIFICATE"
             security find-identity -v -p codesigning "$kc"
             exit 1
           fi
@@ -283,9 +283,9 @@ jobs:
       - name: Notarize and staple
         if: env.SIGNING == 'true' && env.NOTARIZING == 'true'
         env:
-          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
-          MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
-          MACOS_NOTARY_KEY_P8: ${{ secrets.MACOS_NOTARY_KEY_P8 }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
         run: scripts/macos-notarize.sh dist/*.dmg
 
       - name: Say how it was signed
