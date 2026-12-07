@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Qt WebEngine's helper process (QtWebEngineProcess.app), signed on its own by
+  scripts/macos-sign.py. Chromium's V8 writes JIT code, which the hardened
+  runtime refuses without these. Library validation is off so an ad-hoc build
+  (no Team ID) still loads PySide6's Qt frameworks; a Developer ID build signs
+  them all with one team and doesn't need it.
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+	<key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+	<true/>
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+</dict>
+</plist>

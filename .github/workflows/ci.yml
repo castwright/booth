@@ -160,15 +160,23 @@ jobs:
             exit 1
           fi
 
-  # Ad-hoc signed until the castwright org has a Developer ID: a Mac opens it
-  # with right-click, Open. macOS runners cost 10x Linux minutes, so this runs
-  # for releases, by hand, or on a PR labelled full-ci.
+  # Universal (arm64 + x86_64). A release or a run by hand signs it with the
+  # Developer ID and has Apple notarize and staple both the app and the .dmg
+  # (docs/macos-signing.md). A pull request, or a repo without the secrets,
+  # stays ad-hoc signed: a Mac opens that with right-click, Open. macOS
+  # runners cost 10x Linux minutes, so this runs for releases, by hand, or on
+  # a PR labelled full-ci.
   macos-app:
     name: macOS app
     if: inputs.full || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     runs-on: macos-latest
     env:
       QT_QPA_PLATFORM: offscreen
+      APP: build/castwright-desk/macos/app/Castwright.app
+      # Booleans as strings: a step's `if` can't read secrets directly. Never
+      # on a pull request, so a PR's code never runs with the certificate.
+      SIGNING: ${{ github.event_name != 'pull_request' && secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' }}
+      NOTARIZING: ${{ github.event_name != 'pull_request' && secrets.APPLE_API_KEY != '' && secrets.APPLE_API_ISSUER != '' && secrets.APPLE_API_KEY_P8 != '' }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -178,6 +186,7 @@ jobs:
         with:
           python-version: "3.13"
 
+      # Briefcase brings dmgbuild on macOS, for scripts/macos-dmg.py.
       - name: Install Briefcase
         run: python -m pip install briefcase
 
@@ -194,20 +203,137 @@ jobs:
             cmp "$f" "$res/$f"
           done
 
+      - name: Every library is universal
+        run: |
+          bad=0
+          while IFS= read -r -d '' f; do
+            archs=$(lipo -archs "$f" 2>/dev/null || echo none)
+            case " $archs " in *" arm64 "*) ;; *) echo "$f: $archs"; bad=1; continue ;; esac
+            case " $archs " in *" x86_64 "*) ;; *) echo "$f: $archs"; bad=1 ;; esac
+          done < <(find "$APP" -type f \( -name '*.so' -o -name '*.dylib' -o -path '*/MacOS/*' \) -print0)
+          exit $bad
+
+      # A throwaway keychain holding only the Developer ID certificate,
+      # deleted at the end of the job.
+      - name: Load the signing certificate
+        id: cert
+        if: env.SIGNING == 'true'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          kc="$RUNNER_TEMP/signing.keychain-db"
+          kcpass=$(uuidgen)
+          security create-keychain -p "$kcpass" "$kc"
+          security set-keychain-settings -lut 21600 "$kc"
+          security unlock-keychain -p "$kcpass" "$kc"
+          (umask 077 && printf '%s' "$APPLE_CERTIFICATE" | tr -d ' \r\n' | base64 --decode > "$RUNNER_TEMP/cert.p12")
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/cert.p12"
+          # The Developer ID intermediate, in case the .p12 doesn't carry it.
+          curl -fsSL -o "$RUNNER_TEMP/DeveloperIDG2CA.cer" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+          security import "$RUNNER_TEMP/DeveloperIDG2CA.cer" -k "$kc" || true
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$kcpass" "$kc" > /dev/null
+          # shellcheck disable=SC2046 # one keychain path per word
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          # The keychain holds only this certificate, so there's one to find.
+          identity=$(security find-identity -v -p codesigning "$kc" \
+            | awk '/Developer ID Application/ {print $2; exit}')
+          if [ -z "$identity" ]; then
+            echo "No Developer ID Application identity in APPLE_CERTIFICATE"
+            security find-identity -v -p codesigning "$kc"
+            exit 1
+          fi
+          echo "identity=$identity" >> "$GITHUB_OUTPUT"
+
+      - name: Sign the app
+        env:
+          IDENTITY: ${{ steps.cert.outputs.identity || '-' }}
+        run: |
+          python scripts/macos-sign.py "$APP" --identity "$IDENTITY" \
+            --entitlements build/castwright-desk/macos/app/Entitlements.plist --quiet
+          codesign -dv "$APP" 2>&1 | grep -E "^(Authority|TeamIdentifier|CodeDirectory)"
+
+      # After signing, so it runs under the hardened runtime it ships with.
       - name: It starts (headless)
         run: |
-          app=build/castwright-desk/macos/app/Castwright.app/Contents/MacOS/Castwright
-          test -x "$app" || { echo "no $app"; find build -path '*Contents/MacOS/*' -maxdepth 6; exit 1; }
-          "$app" > run.log 2>&1 &
-          pid=$!
-          for _ in $(seq 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-          if ! kill -0 "$pid" 2>/dev/null; then
-            wait "$pid" || true; echo "exited; expected it to still be running"; cat run.log; exit 1
+          starts() {
+            "$@" > run.log 2>&1 &
+            pid=$!
+            for _ in $(seq 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+            if ! kill -0 "$pid" 2>/dev/null; then
+              wait "$pid" || true; echo "exited; expected it to still be running"; cat run.log; exit 1
+            fi
+            kill "$pid"
+          }
+          bin="$APP/Contents/MacOS/Castwright"
+          starts "$bin"
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            starts arch -x86_64 "$bin"
+          else
+            echo "::warning::No Rosetta on this runner; the x86_64 slice wasn't started"
           fi
-          kill "$pid"
+
+      # Before the image: the app gets its own ticket, so the copy dragged
+      # into Applications opens on a Mac that's offline at first launch.
+      - name: Notarize and staple the app
+        if: env.SIGNING == 'true' && env.NOTARIZING == 'true'
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: scripts/macos-notarize.sh "$APP"
 
       - name: Package the .dmg
-        run: briefcase package macOS app --adhoc-sign --no-input
+        env:
+          IDENTITY: ${{ steps.cert.outputs.identity || '-' }}
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)".*/\1/p' src/castwright_desk/__init__.py)
+          python scripts/macos-dmg.py "$APP" "dist/Castwright-$version.dmg" \
+            --volume-name "Castwright $version" --identity "$IDENTITY"
+
+      - name: Notarize and staple the .dmg
+        if: env.SIGNING == 'true' && env.NOTARIZING == 'true'
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: scripts/macos-notarize.sh dist/*.dmg
+
+      # What a stranger's Mac will decide.
+      - name: Gatekeeper accepts the .dmg and the app
+        if: env.SIGNING == 'true' && env.NOTARIZING == 'true'
+        run: |
+          dmg=$(find dist -name '*.dmg' | head -1)
+          xcrun stapler validate "$dmg"
+          spctl -a -vv -t open --context context:primary-signature "$dmg" 2>&1 | tee "$RUNNER_TEMP/spctl-dmg.txt"
+          grep -q "source=Notarized Developer ID" "$RUNNER_TEMP/spctl-dmg.txt"
+          mnt=$(mktemp -d)
+          hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mnt" > /dev/null
+          app="$mnt/Castwright.app"
+          codesign --verify --deep --strict "$app"
+          spctl -a -vv -t exec "$app" 2>&1 | tee "$RUNNER_TEMP/spctl-app.txt"
+          grep -q "source=Notarized Developer ID" "$RUNNER_TEMP/spctl-app.txt"
+          # spctl asks Apple when there's no ticket, and the runner is online,
+          # so check the app carries its own, inside the image and copied out.
+          xcrun stapler validate "$app"
+          copy=$(mktemp -d)
+          ditto "$app" "$copy/Castwright.app"
+          xcrun stapler validate "$copy/Castwright.app"
+          codesign --verify --deep --strict "$copy/Castwright.app"
+          hdiutil detach -quiet "$mnt"
+
+      - name: Say how it was signed
+        run: |
+          if [ "$SIGNING" != "true" ]; then
+            echo "::notice::Ad-hoc signed: a pull request, or the signing secrets aren't set (docs/macos-signing.md)"
+          elif [ "$NOTARIZING" != "true" ]; then
+            echo "::warning::Signed but not notarized: the notary secrets aren't set (docs/macos-signing.md)"
+          fi
+
+      - name: Remove the signing keychain
+        if: always() && steps.cert.outcome != 'skipped'
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
 
       - uses: actions/upload-artifact@v4
         with:
