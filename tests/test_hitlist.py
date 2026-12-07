@@ -1,6 +1,7 @@
 """The hit list (desk#26) and the engine's stream-event state, against a fake engine."""
 
 import json
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt
@@ -8,8 +9,8 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QStyleOptionViewItem
 
 from castwright_desk.panels import HitListPanel, make_panel
-from castwright_desk.panels.format import money, tier, what, who
-from castwright_desk.panels.hitlist import EVENT_ROLE, RowDelegate, at_local
+from castwright_desk.panels.format import hype_progress, money, tier, what, who
+from castwright_desk.panels.hitlist import EVENT_ROLE, MESSAGE_REMOVED, RowDelegate, at_local
 from castwright_desk.window import MainWindow
 from test_panels import HELLO, Rig
 
@@ -205,7 +206,7 @@ def test_a_reconnect_fills_the_gap(rig, panel):
     rig.qtbot.waitUntil(lambda: rig.engine.phase == "reconnecting", timeout=1000)
     # The engine's hello has only its last few; one ticked elsewhere meanwhile.
     rig.restart(hello(events=[dict(EVENTS[3]), ev(6, "sub", name="sam")]))
-    assert rig.calls("stream-events.get")[-1]["params"] == {"since": 4, "limit": 1000}
+    assert rig.calls("stream-events.get")[-1]["params"] == {"limit": 1000}
     assert names(panel) == ["sam", "ken", "linus", "grace", "ada"]
     rig.reply(
         "stream-events.get",
@@ -251,3 +252,161 @@ def test_clicks_land_on_rows(panel):
     panel.list.tick = seen.append
     QTest.mouseClick(panel.list.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
     assert [e["id"] for e in seen] == [1]
+
+
+# ---- moderators' removals (desk#40) ----
+
+FRAMES = json.loads((Path(__file__).parent / "frames" / "stream_removed.json").read_text())
+
+
+def recorded(rig, settings):
+    return rig.start(HitListPanel(settings), hello(events=FRAMES["events"]))
+
+
+def test_a_removed_user_leaves_the_list(rig, settings):
+    panel = recorded(rig, settings)
+    assert names(panel) == ["Pat", "Troll"]
+    rig.send(FRAMES["frames"][0])
+    assert names(panel) == ["Pat"]
+    assert [e["id"] for e in rig.engine.state["stream"]["events"]] == [2]
+    assert panel.count.text() == "1 to thank"
+
+
+def test_a_deleted_message_leaves_the_row(rig, settings):
+    panel = recorded(rig, settings)
+    for frame in FRAMES["frames"]:
+        rig.send(frame)
+    row = panel.list.item(0).data(EVENT_ROLE)
+    assert row["id"] == 2
+    assert "message" not in row
+    assert row["message_removed"] is True
+    assert panel.list.item(0).toolTip() == f"Pat gifted 2\n\n{MESSAGE_REMOVED}"
+    # It still says so on a second line, and paints.
+    opt = QStyleOptionViewItem()
+    opt.font = panel.list.font()
+    d = panel.list.itemDelegate()
+    plain = dict(row, message_removed=False)
+    item = panel.list.item(0)
+    tall = d.sizeHint(opt, panel.list.model().index(0, 0)).height()
+    item.setData(EVENT_ROLE, plain)
+    assert d.sizeHint(opt, panel.list.model().index(0, 0)).height() < tall
+    item.setData(EVENT_ROLE, row)
+    panel.list.grab()
+
+
+def test_a_fresh_read_matches_the_removal(rig, settings):
+    # A reconnect gets the engine's own view: the same rows, the same flags.
+    panel = recorded(rig, settings)
+    for frame in FRAMES["frames"]:
+        rig.send(frame)
+    live = [dict(e) for e in rig.engine.state["stream"]["events"]]
+    rig.sockets[-1].disconnected.emit()
+    rig.qtbot.waitUntil(lambda: rig.engine.phase == "reconnecting", timeout=1000)
+    rig.restart(hello(events=FRAMES["fresh_read"]["events"]))
+    assert rig.engine.state["stream"]["events"] == live
+    assert names(panel) == ["Pat"]
+
+
+def test_a_removal_missed_while_away_goes_on_reconnect(rig, panel):
+    rig.sockets[-1].disconnected.emit()
+    rig.qtbot.waitUntil(lambda: rig.engine.phase == "reconnecting", timeout=1000)
+    # Meanwhile grace was banned and linus's message deleted. The hello has the newest two.
+    linus = {k: v for k, v in EVENTS[2].items() if k != "message"}
+    rig.restart(hello(events=[dict(linus, message_removed=True), EVENTS[3]]))
+    assert names(panel) == ["ken", "linus", "grace", "ada"]
+    assert panel.list.item(1).data(EVENT_ROLE).get("message") is None
+    # The fresh read covers the rest.
+    rig.reply("stream-events.get", {"session": 7, "events": [EVENTS[0], linus, EVENTS[3]]})
+    assert names(panel) == ["ken", "linus", "ada"]
+
+
+def test_a_removal_that_misses_redraws_nothing(rig, panel):
+    seen = []
+    rig.engine.changed.connect(seen.append)
+    rig.send({"event": "stream.removed", "data": {"hidden": [404], "messages": [405]}})
+    rig.send({"event": "stream.removed", "data": "nonsense"})
+    assert seen == []
+    assert len(names(panel)) == 4
+
+
+# ---- hype trains (desk#44) ----
+
+
+def train(id, level, total, goal=None, ended=False, platform="twitch", **kw):
+    amount = {"level": level, "total": total}
+    if goal is not None:
+        amount["goal"] = goal
+    if ended:
+        amount["ended"] = True
+    return {
+        "id": id,
+        "at": AT,
+        "platform": platform,
+        "kind": "hype_train",
+        "user": {},
+        "amount": amount,
+        **kw,
+    }
+
+
+def row_text(panel, row):
+    return panel.list.item(row).data(Qt.ItemDataRole.AccessibleTextRole)
+
+
+def test_a_hype_train_says_its_level():
+    assert who(train(1, 3, 1200, 1800)) == "Hype train"
+    assert what(train(1, 3, 1200, 1800)) == "level 3"
+    assert what(train(1, 4, 2000, ended=True)) == "ended at level 4"
+    assert hype_progress(train(1, 3, 1200, 1800)) == "1,200 of 1,800 points for level 4"
+    assert hype_progress(train(1, 4, 2000, ended=True)) == "2,000 points in all"
+    # An older payload, with no detail.
+    bare = {"kind": "hype_train", "user": {}}
+    assert f"{who(bare)} {what(bare)}" == "Hype train started"
+    assert hype_progress(bare) == ""
+
+
+def test_a_hype_train_begins_and_ends_on_one_row(rig, settings):
+    panel = rig.start(HitListPanel(settings), hello(events=[ev(1, "follow", name="ada")]))
+    rig.send({"event": "stream.event", "data": train(2, 3, 1200, 1800)})
+    assert row_text(panel, 0) == "Hype train level 3, not thanked yet"
+    assert panel.list.item(0).toolTip() == "Hype train level 3\n1,200 of 1,800 points for level 4"
+    rig.send({"event": "stream.event", "data": ev(3, "sub", name="sam")})
+    rig.send({"event": "stream.event", "data": train(4, 4, 2000, ended=True)})
+    # The end updates the start's row, where it was; no second row.
+    assert names_or_kinds(panel) == ["sam", "hype_train", "ada"]
+    assert row_text(panel, 1) == "Hype train ended at level 4, not thanked yet"
+    assert panel.list.item(1).toolTip() == "Hype train ended at level 4\n2,000 points in all"
+    assert panel.count.text() == "3 to thank"
+    # Ticking it ticks both events, so other desks agree.
+    click(panel, 1)
+    acks = [c["params"] for c in rig.calls("stream-events.ack")]
+    assert acks == [{"id": 2, "ack": True}, {"id": 4, "ack": True}]
+    assert panel.count.text() == "2 to thank"
+    panel.kind.setCurrentIndex(panel.kind.findData("other"))
+    assert names_or_kinds(panel) == ["hype_train"]
+    panel.list.grab()
+
+
+def test_a_hype_train_end_without_its_start_gets_its_own_row(rig, settings):
+    panel = rig.start(
+        HitListPanel(settings),
+        hello(events=[train(1, 2, 500, 900, platform="youtube"), train(2, 4, 2000, ended=True)]),
+    )
+    # The start was on another platform (or was before the desk's window): two rows.
+    assert [row_text(panel, i) for i in range(2)] == [
+        "Hype train ended at level 4, not thanked yet",
+        "Hype train level 2, not thanked yet",
+    ]
+    # A second train starts fresh after the first one ended.
+    rig.send({"event": "stream.event", "data": train(3, 1, 100, 300)})
+    rig.send({"event": "stream.event", "data": train(4, 2, 600, ended=True)})
+    assert row_text(panel, 0) == "Hype train ended at level 2, not thanked yet"
+    assert panel.list.count() == 3
+
+
+def names_or_kinds(panel):
+    out = []
+    for i in range(panel.list.count()):
+        e = panel.list.item(i).data(EVENT_ROLE)
+        out.append(e["user"].get("display") or e["kind"])
+    return out
