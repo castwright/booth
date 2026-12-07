@@ -282,10 +282,13 @@ class Engine(QObject):
         body: Any = None,
         ok: Ok | None = None,
         err: Err | None = None,
+        bearer: str | None = None,
     ) -> None:
-        """One HTTP call to the engine with the token, JSON in and out."""
+        """One HTTP call to the engine with the token, JSON in and out. ``bearer`` sends another
+        token instead (the overlay picker checks the overlay token with it)."""
         req = QNetworkRequest(QUrl(self.conn.http_url(path)))
-        req.setRawHeader(b"Authorization", f"Bearer {self.conn.token}".encode())
+        token = self.conn.token if bearer is None else bearer
+        req.setRawHeader(b"Authorization", f"Bearer {token}".encode())
         req.setTransferTimeout(CALL_TIMEOUT_MS)
         data = QByteArray()
         if body is not None:
