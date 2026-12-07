@@ -106,6 +106,14 @@ jobs:
           uvx briefcase build   linux system --no-input
           uvx briefcase package linux system --adhoc-sign --no-input
 
+      # pyproject's cleanup_paths drops the PySide6 modules the desk doesn't
+      # use (desk#56). Fail here if anything kept links something dropped.
+      - name: Every bundled library is still there
+        run: |
+          python3 scripts/check-qt-links.py build
+          du -sh "$(find build -type d -path '*app_packages/PySide6' | head -1)"
+          ls -l dist/*.deb
+
       - uses: actions/upload-artifact@v4
         with:
           name: castwright-desk-deb
@@ -194,6 +202,13 @@ jobs:
         run: |
           briefcase create macOS app --no-input
           briefcase build  macOS app --no-input
+
+      # Before signing: what cleanup_paths dropped (desk#56) is gone from the
+      # bundle by the end of `create`, so the signing list never names it.
+      - name: Every bundled library is still there
+        run: |
+          python scripts/check-qt-links.py "$APP"
+          du -sh "$APP" "$APP/Contents/Resources/app_packages/PySide6"
 
       - name: LICENSE and NOTICES are in the bundle
         run: |
@@ -291,6 +306,7 @@ jobs:
           version=$(sed -n 's/^__version__ = "\(.*\)".*/\1/p' src/castwright_desk/__init__.py)
           python scripts/macos-dmg.py "$APP" "dist/Castwright-$version.dmg" \
             --volume-name "Castwright $version" --identity "$IDENTITY"
+          ls -l dist/*.dmg
 
       - name: Notarize and staple the .dmg
         if: env.SIGNING == 'true' && env.NOTARIZING == 'true'
