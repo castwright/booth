@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QDockWidget,
     QDoubleSpinBox,
     QFormLayout,
     QGridLayout,
@@ -76,6 +77,7 @@ from .model import (
     rotation_of,
     source_has_picture,
 )
+from .obs_import import ObsImportDialog, WindowPass, ids_in, where
 from .overlays import OverlayDialog, OverlayTokens
 from .still import PreviewStill
 
@@ -409,6 +411,8 @@ class SceneEditor(QWidget):
         self._updating = False
         #: Counts messages shown, so an edit's answer only clears what was there when it went.
         self._said = 0
+        #: The open Import from OBS dialog, if any.
+        self.obs_dialog: ObsImportDialog | None = None
 
         col = QVBoxLayout(self)
         col.setContentsMargins(6, 6, 6, 6)
@@ -430,8 +434,12 @@ class SceneEditor(QWidget):
         self.delete_btn = _button(
             "Delete", "Remove this scene (Undo brings it back)", self.delete_scene
         )
+        self.obs_btn = _button(
+            "From OBS…", "Import an OBS scene collection (desk#58)", self.show_obs_import
+        )
         for b in (self.new_btn, self.dup_scene_btn, self.rename_btn, self.delete_btn):
             top.addWidget(b)
+        top.addWidget(self.obs_btn)
         top.addSpacing(12)
         self.undo_btn = _button(
             "Undo",
@@ -449,6 +457,10 @@ class SceneEditor(QWidget):
         self.message.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.message.hide()
         col.addWidget(self.message)
+
+        self.window_pass = WindowPass()
+        self.window_pass.show_wanted.connect(lambda sid: self.focus("", sid))
+        col.addWidget(self.window_pass)
 
         # Canvas | side.
         split = QSplitter(Qt.Orientation.Horizontal)
@@ -592,6 +604,9 @@ class SceneEditor(QWidget):
             with contextlib.suppress(RuntimeError, TypeError):
                 self.engine.changed.disconnect(self._engine_changed)
         self.engine = engine
+        self.window_pass.stop()
+        if self.obs_dialog is not None:
+            self.obs_dialog.reject()
         self.cfg = None
         self.scene_id = None
         self.sel = None
@@ -615,6 +630,16 @@ class SceneEditor(QWidget):
             self.refresh()
         elif change == "program":
             self.render()
+        elif change == "imported" and self.obs_dialog is None and self.engine is not None:
+            # Someone else's import: say so, as the scenes change under the editor.
+            d = self.engine.state.get("obs_import") or {}
+            sc = d.get("scenes")
+            n = sc if isinstance(sc, int) else len(ids_in(sc, "add", "replace"))
+            how = "replaced the scenes with" if d.get("mode") == "replace" else "merged in"
+            name = d.get("name")
+            self.show_message(
+                f"An OBS import{f' of {name}' if name else ''} {how} {n} scenes.", "info"
+            )
 
     def refresh(self, then: Callable[[], None] | None = None) -> None:
         """Reads the config again. Calls that land while a read is out fold into one more read,
@@ -777,6 +802,7 @@ class SceneEditor(QWidget):
             self.layers.addTopLevelItem(placeholder)
             for b in (
                 self.new_btn,
+                self.obs_btn,
                 self.dup_scene_btn,
                 self.rename_btn,
                 self.delete_btn,
@@ -803,9 +829,12 @@ class SceneEditor(QWidget):
         self.undo_btn.setEnabled(bool(cfg.get("can_undo")))
         self.redo_btn.setEnabled(bool(cfg.get("can_redo")))
         self.new_btn.setEnabled(True)
+        self.obs_btn.setEnabled(True)
         for b in (self.dup_scene_btn, self.rename_btn, self.delete_btn, self.add_btn):
             b.setEnabled(scene is not None)
         self._render_scenes()
+        if self.obs_dialog is not None:
+            self.obs_dialog._render()
         if self.canvas.drag is None:
             self.canvas.show_scene(cfg, scene, self.sel)
         self._render_layers()
@@ -1058,6 +1087,60 @@ class SceneEditor(QWidget):
     def delete_scene(self) -> None:
         if self.scene_id:
             self.apply(ops.remove_scene(self.scene_id), select_scene="none")
+
+    # ---- importing from OBS (desk#58) ----
+
+    def show_obs_import(self) -> ObsImportDialog | None:
+        """Opens Import from OBS…, or brings the open one forward. It doesn't block the
+        editor, so a note's Show can be looked at with the dialog still up."""
+        if not self.is_open or self.engine is None:
+            return None
+        if self.obs_dialog is not None:
+            self.obs_dialog.raise_()
+            self.obs_dialog.activateWindow()
+            return self.obs_dialog
+        d = ObsImportDialog(self.engine, lambda: self.cfg, lambda: self.history("edit.undo"), self)
+        d.show_wanted.connect(self.focus)
+        d.windows_wanted.connect(self.walk_windows)
+
+        def closed() -> None:
+            if self.obs_dialog is d:
+                self.obs_dialog = None
+            d.deleteLater()
+
+        d.finished.connect(closed)
+        self.obs_dialog = d
+        d.show()
+        return d
+
+    def walk_windows(self, ids: list[str]) -> None:
+        """The guided pass over window captures: each shown in turn, above the canvas."""
+        names = {s["id"]: s.get("name") or s["id"] for s in (self.cfg or {}).get("sources", [])}
+        self.refresh(lambda: self.window_pass.start(ids, names))
+
+    def focus(self, scene_id: str, source_id: str) -> None:
+        """Shows ``scene_id`` (or the first scene ``source_id`` is in) with that source's item
+        selected, once the config read after the change is in."""
+
+        def go() -> None:
+            sid, index = where(self.cfg, scene_id or None, source_id or None)
+            if not sid:
+                name = source_id or scene_id
+                self.show_message(f"`{name}` isn't in any scene.", "info")
+                return
+            self.scene_id, self.sel = sid, index
+            self.render()
+            self._raise_dock()
+
+        self.refresh(go)
+
+    def _raise_dock(self) -> None:
+        w = self.parentWidget()
+        while w is not None and not isinstance(w, QDockWidget):
+            w = w.parentWidget()
+        if w is not None:
+            w.show()
+            w.raise_()
 
     # ---- adding items ----
 

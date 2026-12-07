@@ -442,6 +442,10 @@ class Engine(QObject):
             self.call("catalog.get", ok=self._take_catalog)
             # An edit can add or remove an audio source, and with it a mixer strip.
             self.call("audio.get", ok=self._take_audio)
+        elif event == "import.obs.applied":
+            # An OBS collection came in (desk#58); its scene.edited refreshes the scenes.
+            s["obs_import"] = d
+            self.changed.emit("imported")
         elif event == "stream.event":
             if self._add_stream_events([d]):
                 self.changed.emit("stream")
