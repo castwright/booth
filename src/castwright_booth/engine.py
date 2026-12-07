@@ -84,6 +84,11 @@ def empty_state() -> dict[str, Any]:
         # Goals (castwright/castwright#224): `goals.get`'s payload (`goals`, `presets`,
         # `rates`), from `hello` and every `goals` event. None for an engine without them.
         "goals": None,
+        # End-of-stream credits (castwright/castwright#290): `credits` is what the overlay
+        # will list ({session, live, groups}, or None before the first stream) and `cue` the
+        # last `credits` event ({action, at_ms}, or None). The whole thing is None for an
+        # engine without credits.
+        "credits": None,
     }
 
 
@@ -386,6 +391,8 @@ class Engine(QObject):
             se = d.get("stream_events")
             self._take_alerts(se.get("alerts") if isinstance(se, dict) else None, emit=False)
             self._take_goals(d.get("goals"), emit=False)
+            self.state["credits"] = None
+            self._take_credits(se, emit=False)
             # This connection hears about the counts from now on; the reply has them as now.
             self.call("data.watch", {"keys": list(COUNT_KEYS)}, ok=self._take_counts)
             # Older engines have no stats: they answer with an error, and `stats` stays None.
@@ -476,6 +483,35 @@ class Engine(QObject):
                 self._fetch_events()
                 self.changed.emit("stream")
             self.changed.emit("totals")
+            self._take_credits(d)
+        elif event == "credits":
+            c = s["credits"]
+            if c is not None and d.get("action") in ("roll", "stop"):
+                c["cue"] = {"action": d["action"], "at_ms": d.get("at_ms")}
+                self.changed.emit("credits")
+
+    # ---- credits (castwright/castwright#290) ----
+
+    def _take_credits(self, d: Any, emit: bool = True) -> None:
+        """The credits from ``hello``'s stream events or a ``stream.totals`` event. An engine
+        that has credits always sends the key, null before the first stream."""
+        if not isinstance(d, dict) or "credits" not in d:
+            return
+        c = d["credits"] if isinstance(d["credits"], dict) else None
+        cur = self.state["credits"]
+        if cur is None:
+            self.state["credits"] = {"credits": c, "cue": None}
+        elif cur["credits"] != c:
+            cur["credits"] = c
+        else:
+            return
+        if emit:
+            self.changed.emit("credits")
+
+    def roll_credits(self, action: str = "roll", err: Err | None = None) -> None:
+        """Cues every credits page: ``roll`` starts them from the top and ``stop`` hides them.
+        The engine changes nothing else; its ``credits`` event says what was sent."""
+        self.call("credits.roll", {"action": action}, err=err)
 
     # ---- goals (castwright/castwright#224) ----
 
