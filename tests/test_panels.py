@@ -92,11 +92,11 @@ class Rig:
         got = [json.loads(x) for x in self.sockets[-1].sent]
         return [c for c in got if method is None or c["method"] == method]
 
-    def reply(self, method, result=None, error=None):
+    def reply(self, method, result=None, error=None, code=409):
         c = self.calls(method)[-1]
         m = {"id": c["id"]}
         if error:
-            m["error"] = {"code": 409, "message": error}
+            m["error"] = {"code": code, "message": error}
         else:
             m["result"] = result
         self.send(m)

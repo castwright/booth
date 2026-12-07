@@ -4,22 +4,26 @@
   (``status.platforms.twitch``: ``events`` is ``ready``, ``sign_in_again`` with the missing
   scopes, or ``unknown``). Its connections are EventSub (``platforms.twitch.eventsub``) and
   the counts reader (``platforms.twitch.counts``).
-- **YouTube:** the live chat events reader and the counts reader, which ride along with
-  ``/live`` as ``youtube_events`` and ``youtube_counts``, and the day's API quota they share:
-  units used of the budget, with the 70 % warning and the 90 % cut marked on the gauge.
+- **YouTube:** signed in or not, the channel and the granted scopes
+  (``status.platforms.youtube``, castwright/castwright#272). Its connections are the live chat
+  events reader and the counts reader, which ride along with ``/live`` as ``youtube_events``
+  and ``youtube_counts``, and the day's API quota they share: units used of the budget, with
+  the 70 % warning and the 90 % cut marked on the gauge.
 - **StreamElements** and the **relay**: shown once the engine reports them
   (castwright/castwright#227, #243); until then they say so.
 
 ``/live`` only comes as an event when going live changes, so while this panel is on screen it
 asks for it again every :data:`LIVE_POLL_MS`.
 
-Signing in (castwright/castwright#270): Twitch's **Sign in** asks the engine for a device
-code (``accounts.sign-in``) and shows it large, with the page to enter it on, a countdown and
-**Cancel** (``accounts.cancel``). Every booth follows the ``accounts`` events, so they all show
-the same code and all close it when the sign-in ends; a booth that connects mid-sign-in finds
-the code in ``status.platforms.twitch.sign_in``. YouTube can't sign in from the API yet
-(castwright/castwright#272), so its button shows the command to run on the engine's machine.
-The booth never sees or stores a platform token.
+Signing in (castwright/castwright#270, #272): each platform's **Sign in** asks the engine for
+a device code (``accounts.sign-in``) and shows it large, with the page to enter it on, a
+countdown and **Cancel** (``accounts.cancel``). Twitch's code goes in at twitch.tv/activate,
+YouTube's at google.com/device (Google's flow for "TVs and Limited Input devices"). Every booth
+follows the ``accounts`` events, so they all show the same code and all close it when the
+sign-in ends; a booth that connects mid-sign-in finds the code in
+``status.platforms.<platform>.sign_in``. When the engine refuses (no client set up, say), its
+message shows as it is: it says what to set up. The booth never sees or stores a platform
+token.
 """
 
 from __future__ import annotations
@@ -49,9 +53,6 @@ LIVE_POLL_MS = 10_000
 #: The engine's quota marks, in percent of the day's budget (``youtube_chat.rs``).
 WARN_AT = 70
 CUT_AT = 90
-#: Where YouTube's sign-in from the booth is being built.
-YOUTUBE_SIGN_IN_ISSUE = "castwright/castwright#272"
-YOUTUBE_SIGN_IN_URL = "https://github.com/castwright/castwright/issues/272"
 #: How often the code screen's countdown ticks.
 COUNTDOWN_MS = 1000
 
@@ -81,15 +82,15 @@ class SignIn:
 class Platform:
     id: str
     name: str
-    command: str
-    #: Whether the engine can sign it in from the API (``accounts.sign-in``).
-    from_desk: bool
+    #: Who the code is entered with, and who declines it: Twitch, or Google for YouTube.
+    authority: str
 
 
 PLATFORMS = (
-    Platform("twitch", "Twitch", "castwright-engine twitch-login", True),
-    Platform("youtube", "YouTube", "castwright-engine youtube-login", False),
+    Platform("twitch", "Twitch", "Twitch"),
+    Platform("youtube", "YouTube", "Google"),
 )
+PLATFORM = {p.id: p for p in PLATFORMS}
 
 
 def _fits(label: QLabel) -> QLabel:
@@ -104,8 +105,12 @@ def _d(v: Any) -> dict[str, Any]:
     return v if isinstance(v, dict) else {}
 
 
+def platform_status(status: Any, platform: str) -> dict[str, Any]:
+    return _d(_d(_d(status).get("platforms")).get(platform))
+
+
 def twitch_status(status: Any) -> dict[str, Any]:
-    return _d(_d(_d(status).get("platforms")).get("twitch"))
+    return platform_status(status, "twitch")
 
 
 def _strings(v: Any) -> list[str]:
@@ -171,14 +176,15 @@ def twitch_sign_in(status: Any) -> SignIn:
 
 RESULT_WORDS = {
     "expired": ("The code ran out before anyone entered it. Sign in to get a new one.", "warning"),
-    "denied": ("The sign-in was declined on Twitch.", "danger"),
+    "denied": ("The sign-in was declined on {authority}.", "danger"),
     "cancelled": ("Sign-in cancelled.", None),
     "error": ("Sign-in failed", "danger"),
 }
 
 
-def sign_in_result_line(result: Any) -> Line | None:
-    """How the last sign-in ended, from the ``accounts`` event."""
+def sign_in_result_line(result: Any, platform: str = "twitch") -> Line | None:
+    """How the last sign-in ended, from the ``accounts`` event. YouTube's ``account`` is the
+    channel's title."""
     r = _d(result)
     state = r.get("state")
     if not state:
@@ -187,6 +193,7 @@ def sign_in_result_line(result: Any) -> Line | None:
         who = r.get("account")
         return Line(f"Signed in as {who}." if who else "Signed in.", "ok")
     text, level = RESULT_WORDS.get(state, ("Sign-in failed", "danger"))
+    text = text.format(authority=PLATFORM[platform].authority if platform in PLATFORM else "")
     message = r.get("message") or ""
     if state == "error" and message:
         return Line(f"{text}: {message}", level)
@@ -210,19 +217,44 @@ def _signed_out(message: Any) -> bool:
     return isinstance(message, str) and "youtube-login" in message
 
 
-def youtube_sign_in(live: Any) -> SignIn:
-    """YouTube's sign-in. The engine doesn't report it on its own: the readers do, once a
-    broadcast has them running, and their errors say when it needs signing in."""
+def youtube_status(status: Any) -> dict[str, Any]:
+    return platform_status(status, "youtube")
+
+
+def youtube_sign_in(status: Any, live: Any = None) -> SignIn:
+    """YouTube's sign-in, from ``status.platforms.youtube`` (castwright/castwright#272):
+    ``signed_in``, ``account`` (the channel's title), ``channel`` (its id) and the granted
+    ``scopes``. The readers have the last word when they say the sign-in stopped working.
+    An engine from before #272 doesn't report it, so then it comes from the readers alone,
+    once a broadcast has them running."""
+    y = youtube_status(status)
+    if y.get("disabled"):
+        return SignIn(Line("Off on this engine", None, y.get("message") or ""), "", None)
     ev, counts = youtube_readers(live)
     for r in (ev, counts):
         why = r.get("error") or r.get("message")
         if _signed_out(why):
-            again = "again" in why or "unreadable" in why
+            again = "again" in why or "unreadable" in why or y.get("signed_in") is True
             return SignIn(
                 Line("Sign in again" if again else "Not signed in", "danger", why),
                 "",
                 "Sign in again" if again else "Sign in",
             )
+    if "signed_in" in y:
+        account = y.get("account") if isinstance(y.get("account"), str) else None
+        channel = y.get("channel") if isinstance(y.get("channel"), str) else ""
+        granted = _scopes_text(_strings(y.get("scopes")), [])
+        if y.get("signed_in") is True:
+            if account:
+                return SignIn(
+                    Line(f"Signed in as {account}", "ok", f"Channel {channel}" if channel else ""),
+                    granted,
+                )
+            # Stored, but the engine couldn't look the channel up (YouTube unreachable).
+            return SignIn(Line("Signed in", "ok"), granted, "Sign in again")
+        if y.get("signed_in") is False:
+            return SignIn(Line("Not signed in", "warning"), "", "Sign in")
+        return SignIn(Line("Checking…"), "", None)
     if ev or counts:
         return SignIn(Line("Signed in", "ok"))
     return SignIn(
@@ -428,7 +460,7 @@ class _CodeScreen(QWidget):
         col = QVBoxLayout(self)
         col.setContentsMargins(0, 6, 0, 6)
         col.setSpacing(4)
-        col.addWidget(_fits(muted_label(f"Enter this code on {platform.name}:")))
+        col.addWidget(_fits(muted_label(f"Enter this code on {platform.authority}:")))
         self.code = QLabel()
         self.code.setObjectName(f"{platform.id}UserCode")
         f = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
@@ -486,8 +518,6 @@ class _Card(QWidget):
         head.addStretch(1)
         self.button = QPushButton("Sign in")
         self.button.setObjectName(f"{platform.id}SignIn")
-        if not platform.from_desk:
-            self.button.clicked.connect(self._toggle_help)
         head.addWidget(self.button)
         col.addLayout(head)
 
@@ -511,31 +541,14 @@ class _Card(QWidget):
         self.result = _fits(QLabel())
         self.result.setObjectName(f"{platform.id}SignInResult")
         self.result.setWordWrap(True)
+        # The engine's refusals can run to a paragraph (YouTube's says what to set up in
+        # Google Cloud): let the wrapped lines take the height they need.
+        policy = self.result.sizePolicy()
+        policy.setHeightForWidth(True)
+        self.result.setSizePolicy(policy)
         self.result.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.result.hide()
         col.addWidget(self.result)
-
-        self.help = _fits(
-            muted_label(
-                f"Signing in to {platform.name} from the booth isn't in the engine yet "
-                f'(<a href="{YOUTUBE_SIGN_IN_URL}">{YOUTUBE_SIGN_IN_ISSUE}</a>). On the '
-                f"engine's machine, run:<br><br>&nbsp;&nbsp;&nbsp;&nbsp;<code>{platform.command}"
-                "</code><br><br>The engine keeps the sign-in in its own keyring; the booth never "
-                "sees it. This page updates by itself once it's done."
-            )
-        )
-        self.help.setTextFormat(Qt.TextFormat.RichText)
-        self.help.setOpenExternalLinks(True)
-        self.help.setObjectName(f"{platform.id}SignInHelp")
-        self.help.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-            | Qt.TextInteractionFlag.LinksAccessibleByMouse
-        )
-        self.help.hide()
-        col.addWidget(self.help)
-
-    def _toggle_help(self) -> None:
-        self.help.setVisible(not self.help.isVisible())
 
     def show_sign_in(self, s: SignIn, waiting: dict[str, Any] | None = None) -> None:
         self.sign_in.show_line(s.line)
@@ -551,8 +564,6 @@ class _Card(QWidget):
             self.button.setProperty("cwRole", "accent" if s.button == "Sign in again" else None)
             self.button.style().unpolish(self.button)
             self.button.style().polish(self.button)
-        else:
-            self.help.hide()
 
     def show_result(self, line: Line | None) -> None:
         self.result.setVisible(line is not None)
@@ -573,16 +584,20 @@ class AccountsPanel(PanelWidget):
         col.addWidget(self.offline)
 
         self.twitch = _Card(PLATFORMS[0], (("eventsub", "EventSub"), ("twitchCounts", "Counts")))
-        self.twitch.button.clicked.connect(lambda: self._sign_in("twitch"))
-        self.twitch.code.cancel.clicked.connect(lambda: self._cancel("twitch"))
         col.addWidget(self.twitch)
-        # A sign-in call's own failure (no client ID, Twitch handed out no code), by platform.
-        self.call_error: dict[str, str] = {}
-
         self.youtube = _Card(
             PLATFORMS[1], (("youtubeEvents", "Chat events"), ("youtubeCounts", "Counts"))
         )
         col.addWidget(self.youtube)
+        self.cards = (self.twitch, self.youtube)
+        for card in self.cards:
+            pid = card.platform.id
+            card.button.clicked.connect(lambda _=False, pid=pid: self._sign_in(pid))
+            card.code.cancel.clicked.connect(lambda _=False, pid=pid: self._cancel(pid))
+        # A sign-in call's own failure, by platform: no client set up (Twitch's client ID, or
+        # YouTube's "TVs and Limited Input devices" client), or no code handed out. The
+        # engine's message says what to do, so it shows as it is.
+        self.call_error: dict[str, str] = {}
         quota_box = QVBoxLayout()
         quota_box.setSpacing(2)
         self.quota_title = muted_label("API quota today")
@@ -618,7 +633,8 @@ class AccountsPanel(PanelWidget):
         self.poll.timeout.connect(self._refresh_live)
         self.ticker = QTimer(self)
         self.ticker.setInterval(COUNTDOWN_MS)
-        self.ticker.timeout.connect(self.twitch.code.tick)
+        for card in self.cards:
+            self.ticker.timeout.connect(card.code.tick)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -660,20 +676,27 @@ class AccountsPanel(PanelWidget):
         self.offline.setVisible(not connected)
         status, live = self.state.get("status"), self.state.get("live")
 
-        waiting = _d(self.state.get("sign_in")).get("twitch") if connected else None
-        self.twitch.show_sign_in(twitch_sign_in(status), waiting)
-        result = sign_in_result_line(_d(self.state.get("sign_in_result")).get("twitch"))
-        if "twitch" in self.call_error:
-            result = Line(self.call_error["twitch"], "danger")
-        self.twitch.show_result(result if waiting is None else None)
-        if waiting is not None:
+        sign_ins = {
+            "twitch": twitch_sign_in(status),
+            "youtube": youtube_sign_in(status, live),
+        }
+        any_waiting = False
+        for card in self.cards:
+            pid = card.platform.id
+            waiting = _d(self.state.get("sign_in")).get(pid) if connected else None
+            card.show_sign_in(sign_ins[pid], waiting)
+            result = sign_in_result_line(_d(self.state.get("sign_in_result")).get(pid), pid)
+            if pid in self.call_error:
+                result = Line(self.call_error[pid], "danger")
+            card.show_result(result if waiting is None else None)
+            any_waiting = any_waiting or waiting is not None
+        if any_waiting:
             self.ticker.start()
         else:
             self.ticker.stop()
         self.twitch.rows["eventsub"].show_line(eventsub_line(status))
         self.twitch.rows["twitchCounts"].show_line(twitch_counts_line(status))
 
-        self.youtube.show_sign_in(youtube_sign_in(live))
         self.youtube.rows["youtubeEvents"].show_line(youtube_events_line(live))
         self.youtube.rows["youtubeCounts"].show_line(youtube_counts_line(live))
         q = quota(live)

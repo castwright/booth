@@ -1,6 +1,6 @@
 """The Accounts view against a fake engine: each platform's sign-in, its connections, the
-YouTube quota, Twitch's sign-in from the booth (code screen, countdown, Cancel, every
-`accounts` state), and YouTube's button that explains the command for now."""
+YouTube quota, and signing in to Twitch and YouTube from the booth (code screen, countdown,
+Cancel, every `accounts` state, and the engine's refusal shown as it is)."""
 
 import copy
 
@@ -9,7 +9,6 @@ import pytest
 from castwright_booth.panels import AccountsPanel
 from castwright_booth.panels.accounts import (
     LIVE_POLL_MS,
-    YOUTUBE_SIGN_IN_ISSUE,
     countdown,
     quota_text,
 )
@@ -266,23 +265,6 @@ def test_streamelements_and_relay_until_the_engine_has_them(rig):
     assert text(p, "relayDetail") == "bad secret"
 
 
-def test_youtube_sign_in_explains_the_command_and_sends_nothing(rig):
-    p = start(
-        rig, None, yt_live({"state": "error", "error": "run `castwright-engine youtube-login`"})
-    )
-    sent = len(rig.calls())
-    help_ = p.youtube.help
-    assert not help_.isVisible()
-    button(p, "youtube").click()
-    assert help_.isVisible()
-    assert "castwright-engine youtube-login" in help_.text()
-    assert YOUTUBE_SIGN_IN_ISSUE in help_.text()
-    assert "issues/272" in help_.text()
-    assert len(rig.calls()) == sent
-    button(p, "youtube").click()
-    assert not help_.isVisible()
-
-
 # ---- Twitch sign-in from the booth ----
 
 WAITING = {
@@ -484,3 +466,193 @@ def test_disconnected_says_so(rig):
     assert not p.offline.isVisible()
     rig.sockets[-1].disconnected.emit()
     assert p.offline.isVisible()
+
+
+# ---- YouTube sign-in from the booth (castwright/castwright#272) ----
+
+YT_WAITING = {
+    "platform": "youtube",
+    "state": "waiting",
+    "user_code": "WXYZ-ABCD",
+    "verification_uri": "https://www.google.com/device",
+    "expires_in": 1800,
+    "message": "open https://www.google.com/device and enter WXYZ-ABCD",
+}
+NO_CLIENT = (
+    'no YouTube client for signing in from the desk: create an OAuth client of type "TVs and '
+    'Limited Input devices" in Google Cloud Console (same project, YouTube Data API v3 '
+    "enabled), then store it on the engine's machine with `castwright-engine "
+    "youtube-device-client`, or set `[youtube] device_client_id` and "
+    "`device_client_secret_ref` in the config. Until then, `castwright-engine youtube-login` "
+    "still signs in on the engine's machine"
+)
+
+
+def youtube(**y):
+    return {"units": {}, "platforms": {"youtube": y}}
+
+
+YT_NOT_SIGNED_IN = youtube(signed_in=False, account=None, channel=None, scopes=[], sign_in=None)
+YT_SIGNED_IN = youtube(
+    signed_in=True,
+    account="YOLO Repair",
+    channel="UCabc123",
+    scopes=["youtube", "youtube.readonly"],
+    sign_in=None,
+)
+
+
+def yt_code_shown(p):
+    return p.youtube.code.isVisibleTo(p)
+
+
+def yt_accounts(rig, state, **extra):
+    rig.send({"event": "accounts", "data": {"platform": "youtube", "state": state, **extra}})
+
+
+def test_youtube_status_shows_the_channel_and_scopes(rig):
+    p = start(rig, YT_SIGNED_IN)
+    assert text(p, "youtubeSignInState") == "Signed in as YOLO Repair"
+    assert level(p, "youtubeSignInState") == "ok"
+    assert text(p, "youtubeSignInDetail") == "Channel UCabc123"
+    assert text(p, "youtubeScopes") == "Granted: youtube, youtube.readonly"
+    assert not button(p, "youtube").isVisibleTo(p)
+
+
+def test_youtube_status_before_and_without_a_sign_in(rig):
+    p = start(rig, youtube(signed_in=None, account=None, channel=None, scopes=[]))
+    assert text(p, "youtubeSignInState") == "Checking…"
+    assert not button(p, "youtube").isVisibleTo(p)
+
+    rig.send({"event": "status", "data": YT_NOT_SIGNED_IN})
+    assert text(p, "youtubeSignInState") == "Not signed in"
+    assert button(p, "youtube").text() == "Sign in"
+
+    # Stored, but the channel couldn't be looked up.
+    rig.send({"event": "status", "data": youtube(signed_in=True, account=None, scopes=[])})
+    assert text(p, "youtubeSignInState") == "Signed in"
+    assert button(p, "youtube").text() == "Sign in again"
+
+
+def test_youtube_with_platforms_off(rig):
+    off = "platform sign-ins are off (CASTWRIGHT_PLATFORMS=off)"
+    p = start(
+        rig,
+        youtube(disabled=True, signed_in=False, account=None, channel=None, scopes=[], message=off),
+    )
+    assert text(p, "youtubeSignInState") == "Off on this engine"
+    assert text(p, "youtubeSignInDetail") == off
+    assert not button(p, "youtube").isVisibleTo(p)
+
+
+def test_youtube_sign_in_shows_the_code_and_closes_when_signed_in(rig):
+    p = start(rig, YT_NOT_SIGNED_IN)
+    button(p, "youtube").click()
+    (call,) = rig.calls("accounts.sign-in")
+    assert call["params"] == {"platform": "youtube"}
+    rig.reply("accounts.sign-in", YT_WAITING)
+
+    assert yt_code_shown(p)
+    assert not code_shown(p)
+    assert text(p, "youtubeUserCode") == "WXYZ-ABCD"
+    assert 'href="https://www.google.com/device"' in text(p, "youtubeVerifyLink")
+    assert text(p, "youtubeCountdown") in ("Expires in 30:00", "Expires in 29:59")
+    assert p.ticker.isActive()
+    assert not button(p, "youtube").isVisibleTo(p)
+    assert "Google" in p.youtube.code.findChildren(type(p.youtube.result))[0].text()
+
+    yt_accounts(rig, "signed_in", account="YOLO Repair", message="signed in as YOLO Repair")
+    assert not yt_code_shown(p)
+    assert not p.ticker.isActive()
+    assert text(p, "youtubeSignInResult") == "Signed in as YOLO Repair."
+    assert level(p, "youtubeSignInResult") == "ok"
+
+    rig.send({"event": "status", "data": YT_SIGNED_IN})
+    assert text(p, "youtubeSignInState") == "Signed in as YOLO Repair"
+    assert text(p, "youtubeScopes") == "Granted: youtube, youtube.readonly"
+
+
+def test_youtube_code_that_expires(rig, monkeypatch):
+    import castwright_booth.engine as engine_mod
+
+    now = [1000.0]
+    monkeypatch.setattr(engine_mod.time, "monotonic", lambda: now[0])
+    p = start(rig, YT_NOT_SIGNED_IN)
+    button(p, "youtube").click()
+    rig.reply("accounts.sign-in", YT_WAITING)
+    now[0] += 1801
+    p.ticker.timeout.emit()
+    assert text(p, "youtubeCountdown") == "Code expired"
+
+    yt_accounts(rig, "expired", message="the code expired")
+    assert not yt_code_shown(p)
+    assert text(p, "youtubeSignInResult").startswith("The code ran out")
+    assert level(p, "youtubeSignInResult") == "warning"
+    assert button(p, "youtube").text() == "Sign in"
+
+
+def test_youtube_cancel_closes_the_code(rig):
+    p = start(rig, YT_NOT_SIGNED_IN)
+    button(p, "youtube").click()
+    rig.reply("accounts.sign-in", YT_WAITING)
+    p.youtube.code.cancel.click()
+    assert rig.calls("accounts.cancel")[-1]["params"] == {"platform": "youtube"}
+    rig.reply("accounts.cancel", {"platform": "youtube", "cancelled": True})
+    yt_accounts(rig, "cancelled", message="sign-in cancelled")
+    assert not yt_code_shown(p)
+    assert text(p, "youtubeSignInResult") == "Sign-in cancelled."
+    assert button(p, "youtube").isVisibleTo(p)
+
+
+def test_youtube_denied_is_declined_on_google(rig):
+    p = start(rig, YT_NOT_SIGNED_IN)
+    button(p, "youtube").click()
+    rig.reply("accounts.sign-in", YT_WAITING)
+    yt_accounts(rig, "denied", message="the sign-in was declined on Google")
+    assert text(p, "youtubeSignInResult").startswith("The sign-in was declined on Google.")
+
+
+def test_youtube_without_a_device_client_shows_the_engines_message(rig):
+    p = start(rig, YT_NOT_SIGNED_IN)
+    button(p, "youtube").click()
+    rig.reply("accounts.sign-in", error=NO_CLIENT, code=400)
+    assert not yt_code_shown(p)
+    # As it is: it says what to create in Google Cloud and where to store it.
+    assert text(p, "youtubeSignInResult") == NO_CLIENT
+    assert level(p, "youtubeSignInResult") == "danger"
+    # A paragraph that long wraps to its full height instead of being cut to one line.
+    assert p.youtube.result.sizePolicy().hasHeightForWidth()
+    assert button(p, "youtube").isVisibleTo(p)
+    # Twitch's card isn't touched.
+    assert not p.twitch.result.isVisibleTo(p)
+    # Trying again clears it.
+    button(p, "youtube").click()
+    assert not p.youtube.result.isVisibleTo(p)
+
+
+def test_a_youtube_code_from_status_and_two_codes_at_once(rig):
+    status = {
+        "units": {},
+        "platforms": {
+            "twitch": {"signed_in": False, "scopes": [], "sign_in": WAITING},
+            "youtube": {"signed_in": False, "scopes": [], "sign_in": YT_WAITING},
+        },
+    }
+    p = start(rig, status)
+    assert code_shown(p) and yt_code_shown(p)
+    assert text(p, "youtubeUserCode") == "WXYZ-ABCD"
+    # Ending one leaves the other, and the countdown keeps going for it.
+    accounts(rig, "cancelled")
+    assert not code_shown(p) and yt_code_shown(p)
+    assert p.ticker.isActive()
+    yt_accounts(rig, "cancelled")
+    assert not p.ticker.isActive()
+
+
+def test_youtube_readers_saying_sign_in_again_win_over_status(rig):
+    why = "YouTube refused the sign-in: sign in again (`castwright-engine youtube-login`)"
+    p = start(rig, YT_SIGNED_IN, yt_live({"state": "error", "error": why}))
+    assert text(p, "youtubeSignInState") == "Sign in again"
+    assert level(p, "youtubeSignInState") == "danger"
+    button(p, "youtube").click()
+    assert rig.calls("accounts.sign-in")[-1]["params"] == {"platform": "youtube"}
