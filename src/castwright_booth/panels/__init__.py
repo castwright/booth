@@ -1,5 +1,5 @@
 """The built-in panels: scenes, mixer, sources, destinations, stats, the hit list, the
-stream totals and the accounts.
+stream totals, the credits and the accounts.
 
 Each is a :class:`~.base.PanelWidget` that follows one engine and redraws when the part of
 its state it shows changes. The window asks :func:`make_panel` for a dock's body by panel id;
@@ -14,6 +14,7 @@ from PySide6.QtCore import QSettings
 
 from .accounts import AccountsPanel
 from .base import PanelWidget
+from .credits import CreditsPanel
 from .health import HealthPanel
 from .hitlist import HitListPanel
 from .mixer import MixerPanel
@@ -30,6 +31,7 @@ FACTORIES: dict[str, Callable[[QSettings], PanelWidget]] = {
     "stats": lambda _settings: StatsPanel(),
     "hitlist": lambda settings: HitListPanel(settings),
     "totals": lambda settings: TotalsPanel(settings),
+    "credits": lambda _settings: CreditsPanel(),
     "accounts": lambda _settings: AccountsPanel(),
 }
 
@@ -43,6 +45,7 @@ def make_panel(panel_id: str, settings: QSettings) -> PanelWidget | None:
 __all__ = [
     "FACTORIES",
     "AccountsPanel",
+    "CreditsPanel",
     "HealthPanel",
     "HitListPanel",
     "MixerPanel",
