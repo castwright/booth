@@ -81,6 +81,9 @@ def empty_state() -> dict[str, Any]:
         # `sign_in_result` holds how the last one ended (`state`, `message`, `account`).
         "sign_in": {},
         "sign_in_result": {},
+        # Goals (castwright/castwright#224): `goals.get`'s payload (`goals`, `presets`,
+        # `rates`), from `hello` and every `goals` event. None for an engine without them.
+        "goals": None,
     }
 
 
@@ -111,8 +114,8 @@ class Engine(QObject):
     ``program``, ``live``, ``preflight``, ``audio``, ``meters``, ``status``, ``profile``,
     ``layout``, ``edited``, ``themes``, ``stream`` (stream events, their ticks or a removal),
     ``totals`` (the stream's totals and leaderboards), ``counts`` (viewers, subscribers and
-    followers), ``alerts`` (the alert queue) or ``active_theme`` (the theme overlays wear on
-    stream).
+    followers), ``alerts`` (the alert queue), ``goals`` (the goals and their progress) or
+    ``active_theme`` (the theme overlays wear on stream).
     """
 
     changed = Signal(str)
@@ -382,6 +385,7 @@ class Engine(QObject):
             self._take_stream_hello(d.get("stream_events"))
             se = d.get("stream_events")
             self._take_alerts(se.get("alerts") if isinstance(se, dict) else None, emit=False)
+            self._take_goals(d.get("goals"), emit=False)
             # This connection hears about the counts from now on; the reply has them as now.
             self.call("data.watch", {"keys": list(COUNT_KEYS)}, ok=self._take_counts)
             # Older engines have no stats: they answer with an error, and `stats` stays None.
@@ -460,12 +464,72 @@ class Engine(QObject):
             if isinstance(key, str) and key.split(".")[0] + ".*" in COUNT_KEYS:
                 s["counts"][key] = d.get("value")
                 self.changed.emit("counts")
+        elif event == "goals":
+            self._take_goals(d)
         elif event == "stream.totals":
             if self._take_totals(d):
                 # Whatever of the new stream came before this, in case it came first.
                 self._fetch_events()
                 self.changed.emit("stream")
             self.changed.emit("totals")
+
+    # ---- goals (castwright/castwright#224) ----
+
+    def _take_goals(self, d: Any, emit: bool = True) -> None:
+        """``goals.get``'s payload, whole. Anything that isn't one leaves an engine without
+        goals (None)."""
+        if isinstance(d, dict) and isinstance(d.get("goals"), list):
+            self.state["goals"] = {
+                "goals": [g for g in d["goals"] if isinstance(g, dict) and "id" in g],
+                "presets": [p for p in d.get("presets") or [] if isinstance(p, dict)],
+                "rates": d.get("rates") if isinstance(d.get("rates"), dict) else {},
+            }
+        else:
+            self.state["goals"] = None
+        if emit:
+            self.changed.emit("goals")
+
+    def _take_goal(self, g: Any) -> None:
+        """One goal from a ``goals.set`` reply, in case its ``goals`` event is slow."""
+        gs = self.state["goals"]
+        if gs is None or not isinstance(g, dict) or "id" not in g:
+            return
+        for i, old in enumerate(gs["goals"]):
+            if old.get("id") == g["id"]:
+                gs["goals"][i] = g
+                break
+        else:
+            gs["goals"].append(g)
+        self.changed.emit("goals")
+
+    def set_goal(self, spec: dict[str, Any], ok: Ok | None = None, err: Err | None = None) -> None:
+        """``goals.set``: a new goal without ``id``, else that goal replaced. ``ok`` gets the
+        goal as the engine keeps it."""
+
+        def done(r: Any) -> None:
+            g = r.get("goal") if isinstance(r, dict) else None
+            self._take_goal(g)
+            if ok:
+                ok(g)
+
+        self.call("goals.set", spec, ok=done, err=err)
+
+    def reset_goal(self, goal_id: str, ok: Ok | None = None, err: Err | None = None) -> None:
+        """``goals.reset``: back to zero, counting from now. The ``goals`` event redraws."""
+        self.call("goals.reset", {"id": goal_id}, ok=ok, err=err)
+
+    def delete_goal(self, goal_id: str, ok: Ok | None = None, err: Err | None = None) -> None:
+        def done(r: Any) -> None:
+            gs = self.state["goals"]
+            if gs is not None:
+                before = len(gs["goals"])
+                gs["goals"] = [g for g in gs["goals"] if g.get("id") != goal_id]
+                if len(gs["goals"]) != before:
+                    self.changed.emit("goals")
+            if ok:
+                ok(r)
+
+        self.call("goals.delete", {"id": goal_id}, ok=done, err=err)
 
     # ---- sign-in (castwright/castwright#270) ----
 

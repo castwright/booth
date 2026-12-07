@@ -27,7 +27,7 @@ from .connection import Connection, ConnectionStore, SavedConnectionError
 from .editor import SceneEditor
 from .engine import Engine
 from .layouts import LAYOUT_VERSION, LayoutSync
-from .panels import PanelWidget, make_panel
+from .panels import PanelWidget, TotalsPanel, make_panel
 from .preview import PreviewPanel
 from .themes_ui import DeskThemes, ThemeDialog
 from .topbar import TopBar
@@ -153,10 +153,18 @@ class MainWindow(QMainWindow):
         elif body is not None:
             self.panels[p.id] = body
             dock.setWidget(body)
+            if isinstance(body, TotalsPanel):
+                # A goal's Overlay… opens the scene editor's picker on its bar (desk#27).
+                body.goals.open_overlay = self.show_goal_overlay
         else:
             dock.setWidget(self._placeholder(p))
         self._follow_dock(dock)
         return dock
+
+    def show_goal_overlay(self, goal_id: str) -> None:
+        """The Overlay picker on the goal bar page for ``goal_id``. Add puts it in the scene
+        open in the editor; with none open, Copy URL still works."""
+        self.editor.show_overlay(select=("goal", {"id": goal_id}))
 
     def _follow_dock(self, dock: QDockWidget) -> None:
         """Saves the layout when ``dock`` moves."""
