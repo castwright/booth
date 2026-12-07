@@ -437,6 +437,17 @@ class Engine(QObject):
             self.state["stats"] = result
             self.changed.emit("stats")
 
+    def refresh_live(self) -> None:
+        """Asks for ``/live`` again. The ``live`` event only comes when going live changes,
+        but what rides along with it (the YouTube readers and their quota) moves on its own."""
+
+        def took(result: Any) -> None:
+            if isinstance(result, dict):
+                self.state["live"] = result
+                self.changed.emit("live")
+
+        self.call("live.get", ok=took)
+
     def reset_stats(self, err: Err | None = None) -> None:
         """Zeroes this session's stats counters on the engine (for every desk)."""
         self.call("stats.reset", ok=self._take_stats, err=err)

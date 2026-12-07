@@ -152,7 +152,7 @@ def test_format_matches_the_tauri_desk():
 
 def test_the_factory_makes_the_built_in_panels(settings):
     assert set(FACTORIES) == {
-        *("scenes", "mixer", "sources", "destinations", "stats", "hitlist", "totals")
+        *("scenes", "mixer", "sources", "destinations", "stats", "hitlist", "totals", "accounts")
     }
     assert make_panel("preview", settings) is None
     assert make_panel("editor", settings) is None
@@ -434,6 +434,8 @@ def test_each_panel_recovers_after_an_engine_restart(rig, settings, panel_id):
         assert panel.empty.isVisible()
     elif panel_id == "totals":
         assert panel.tiles["gifts"].value.text() == "—"
+    elif panel_id == "accounts":
+        assert not panel.offline.isVisible()
     else:
         assert rows(panel)[0][0] == "Twitch"
 

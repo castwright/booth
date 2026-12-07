@@ -59,6 +59,7 @@ PANELS = (
     Panel("stats", "Stats", "castwright/desk#4"),
     Panel("hitlist", "Hit list", "castwright/desk#26"),
     Panel("totals", "Stream totals", "castwright/desk#27"),
+    Panel("accounts", "Accounts", "castwright/desk#43"),
 )
 
 
@@ -191,6 +192,7 @@ class MainWindow(QMainWindow):
         self.tabifyDockWidget(d["destinations"], d["stats"])
         self.tabifyDockWidget(d["destinations"], d["hitlist"])
         self.tabifyDockWidget(d["destinations"], d["totals"])
+        self.tabifyDockWidget(d["destinations"], d["accounts"])
         for dock in d.values():
             dock.show()
         d["preview"].raise_()
