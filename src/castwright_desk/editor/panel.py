@@ -76,6 +76,7 @@ from .model import (
     rotation_of,
     source_has_picture,
 )
+from .overlays import OverlayDialog, OverlayTokens
 from .still import PreviewStill
 
 _KEEP = object()
@@ -259,6 +260,17 @@ class AddDialog(QDialog):
         self.inputs: dict[str, QWidget] = {}
         self.kind.currentIndexChanged.connect(self._draw_fields)
         self._draw_fields()
+
+        col.addWidget(QLabel("<b>Overlay</b>"))
+        row3 = QHBoxLayout()
+        about = QLabel("A page the engine serves on stream, like the gifter leaderboard")
+        about.setWordWrap(True)
+        self.overlay_btn = _button(
+            "Overlay…", "Pick one of the engine's overlay pages and set it up", self._overlay
+        )
+        row3.addWidget(about, 1)
+        row3.addWidget(self.overlay_btn)
+        col.addLayout(row3)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
         buttons.rejected.connect(self.reject)
         col.addWidget(buttons)
@@ -358,6 +370,10 @@ class AddDialog(QDialog):
             self.choice = ("existing", self.existing.currentData())
             self.accept()
 
+    def _overlay(self) -> None:
+        self.choice = ("overlay", None)
+        self.accept()
+
     def _create(self) -> None:
         kind = self.kind.currentData()
         values = self.values()
@@ -379,6 +395,7 @@ class SceneEditor(QWidget):
         super().__init__(parent)
         self.setObjectName("scene-editor")
         self.engine: Engine | None = None
+        self.overlay_tokens: OverlayTokens | None = None
         self.cfg: Config | None = None
         self.scene_id: str | None = None
         self.sel: int | None = None
@@ -1064,8 +1081,31 @@ class SceneEditor(QWidget):
         what, value = d.choice
         if what == "existing":
             self.add_existing(value)
+        elif what == "overlay":
+            self.show_overlay()
         else:
             self.create_source(*value)
+
+    def show_overlay(self) -> None:
+        """The Overlay picker (desk#42): one of the engine's overlay pages as a browser source."""
+        if self.engine is None or not self.is_open or self.scene() is None:
+            return
+        d = self.overlay_dialog()
+        accepted = d.exec() == QDialog.DialogCode.Accepted
+        choice = d.choice
+        d.deleteLater()
+        if accepted and choice is not None:
+            self.add_overlay(*choice)
+
+    def overlay_dialog(self) -> OverlayDialog:
+        assert self.engine is not None
+        if self.overlay_tokens is None or self.overlay_tokens.engine is not self.engine:
+            self.overlay_tokens = OverlayTokens(self.engine)
+        return OverlayDialog(self.engine, self.overlay_tokens, self)
+
+    def add_overlay(self, name: str, values: dict[str, Any]) -> None:
+        """A browser source on the overlay page's URL, on top of this scene."""
+        self.create_source("browser", name, values)
 
     def load_audio_devices(self, done: Callable[[list[dict[str, Any]]], None]) -> None:
         """What the engine can capture, for the Add dialog's audio picker. An engine without

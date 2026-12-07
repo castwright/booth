@@ -6,7 +6,7 @@ import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QDialog
 
 from castwright_desk.connection import Connection
 from castwright_desk.editor import SceneEditor
@@ -425,6 +425,41 @@ def test_create_a_source_as_one_change(ed, qtbot):
     ed.history("edit.undo")
     settle(qtbot, ed)
     assert [s["id"] for s in ed.cfg["sources"]] == ["cam", "logo", "mic"]
+
+
+def test_overlay_in_the_add_dialog_opens_the_picker_and_adds_a_browser_source(
+    ed, qtbot, monkeypatch
+):
+    from castwright_desk.editor.panel import AddDialog, OverlayDialog
+
+    d = AddDialog(ed.cfg, ed.scene(), ed)
+    d.overlay_btn.click()
+    assert d.choice == ("overlay", None)
+
+    url = "http://127.0.0.1:9/overlays/leaderboard?token=t0&limit=3"
+    picked = []
+
+    def exec_(self):
+        picked.append(self)
+        self.choice = ("Gifters", {"url": url, "width": 600, "height": 400})
+        return OverlayDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(AddDialog, "exec", lambda self: (self._overlay(), 1)[1])
+    monkeypatch.setattr(OverlayDialog, "exec", exec_)
+    monkeypatch.setattr(OverlayDialog, "__init__", lambda self, *a, **k: QDialog.__init__(self))
+    ed.show_add()
+    assert picked
+    settle(qtbot, ed, 1)
+    op = last_edit(ed)
+    assert op["ops"][0]["source"] == {
+        "id": "gifters",
+        "name": "Gifters",
+        "kind": "browser",
+        "url": url,
+        "width": 600,
+        "height": 400,
+    }
+    assert op["ops"][1]["item"]["source"] == "gifters"
 
 
 def open_add(ed, qtbot):
