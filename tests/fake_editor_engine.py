@@ -1,5 +1,6 @@
 """A stand-in for the engine's editor, for the scene editor's tests: it answers
-``edit.config``, ``edit.apply``, ``edit.undo``, ``edit.redo`` and ``filters.list`` over a
+``edit.config``, ``edit.apply``, ``edit.undo``, ``edit.redo``, ``filters.list`` and the OBS
+import (see :mod:`fake_obs_import`) over a
 :class:`FakeSocket`, applies the ops the way ``castwright_core::edit`` does, keeps an undo
 history, and sends ``scene.edited`` after each change."""
 
@@ -12,6 +13,7 @@ from typing import Any
 from PySide6.QtCore import QObject, QTimer
 
 from conftest import FakeSocket
+from fake_obs_import import ObsImports
 
 AUDIO_DEVICES = [
     {
@@ -138,6 +140,8 @@ class EditorSocket(FakeSocket):
         self.refuse: str | None = None
         #: Answer ``audio.devices`` as an engine from before it existed would.
         self.no_devices = False
+        #: The OBS import (castwright#282).
+        self.obs = ObsImports()
         #: Calls sent and not answered yet.
         self.pending = 0
 
@@ -215,13 +219,41 @@ class EditorSocket(FakeSocket):
                 self._reply(cid, error="no method `audio.devices`")
             else:
                 self._reply(cid, {"devices": AUDIO_DEVICES})
+        elif method.startswith("import.obs."):
+            self._import(cid, method, params)
         elif method == "catalog.get":
             self._reply(cid, {"scenes": [], "units": []})
         else:
             self._reply(cid, error=f"no method {method}")
 
-    def _changed(self, cid: int) -> None:
+    def _import(self, cid: int, method: str, params: dict[str, Any]) -> None:
+        if self.obs.refuse:
+            self._reply(cid, error=self.obs.refuse)
+            return
+        try:
+            if method == "import.obs.collections":
+                self._reply(cid, self.obs.collections())
+            elif method == "import.obs.preview":
+                self._reply(cid, self.obs.preview(params))
+            elif method == "import.obs.apply":
+                before = copy.deepcopy(self.cfg)
+                answer = self.obs.apply(self.cfg, params)
+                self.undo.append(before)
+                self.redo.clear()
+                self._changed(cid, answer)
+                self.engine.on_message(
+                    {
+                        "event": "import.obs.applied",
+                        "data": {"mode": answer["mode"], "scenes": len(answer["scenes"])},
+                    }
+                )
+            else:
+                self._reply(cid, error=f"no method {method}")
+        except ValueError as e:
+            self._reply(cid, error=str(e))
+
+    def _changed(self, cid: int, answer: dict[str, Any] | None = None) -> None:
         self.seq += 1
         state = {"seq": self.seq, "can_undo": bool(self.undo), "can_redo": bool(self.redo)}
-        self._reply(cid, {"change": {"seq": self.seq}, "state": state})
+        self._reply(cid, {**(answer or {}), "change": {"seq": self.seq}, "state": state})
         self.engine.on_message({"event": "scene.edited", "data": {"state": state}})

@@ -1,0 +1,146 @@
+{
+  "name": "BENCH",
+  "current_scene": "Starting",
+  "sources": [
+    {
+      "id": "v4l2_input",
+      "name": "Camera",
+      "settings": {
+        "device_id": "/dev/video0"
+      }
+    },
+    {
+      "id": "xcomposite_input",
+      "name": "Rekordbox",
+      "settings": {
+        "capture_window": "rekordbox"
+      }
+    },
+    {
+      "id": "xcomposite_input",
+      "name": "Chat window",
+      "settings": {
+        "capture_window": "Chat - Chromium"
+      }
+    },
+    {
+      "id": "browser_source",
+      "name": "Alerts",
+      "settings": {
+        "url": "http://127.0.0.1:4455/alerts",
+        "css": "body{background:none}"
+      }
+    },
+    {
+      "id": "pulse_input_capture",
+      "name": "Mic",
+      "settings": {
+        "device_id": "default"
+      }
+    },
+    {
+      "id": "color_source_v3",
+      "name": "Backdrop",
+      "settings": {
+        "color": 4278190080
+      }
+    },
+    {
+      "id": "image_source",
+      "name": "Logo",
+      "settings": {
+        "file": "/home/dj/logo.png"
+      }
+    },
+    {
+      "id": "game_capture",
+      "name": "Game",
+      "settings": {}
+    },
+    {
+      "id": "scene",
+      "name": "Starting",
+      "settings": {
+        "items": [
+          {
+            "name": "Backdrop"
+          },
+          {
+            "name": "Logo"
+          },
+          {
+            "name": "Mic"
+          }
+        ]
+      }
+    },
+    {
+      "id": "scene",
+      "name": "Live",
+      "settings": {
+        "items": [
+          {
+            "name": "Camera"
+          },
+          {
+            "name": "Rekordbox"
+          },
+          {
+            "name": "Alerts"
+          },
+          {
+            "name": "Mic"
+          },
+          {
+            "name": "Game"
+          }
+        ]
+      }
+    },
+    {
+      "id": "scene",
+      "name": "Chat",
+      "settings": {
+        "items": [
+          {
+            "name": "Chat window"
+          },
+          {
+            "name": "Camera"
+          },
+          {
+            "name": "Mic"
+          }
+        ]
+      }
+    },
+    {
+      "id": "scene",
+      "name": "Overlay",
+      "settings": {
+        "items": [
+          {
+            "name": "Alerts"
+          }
+        ]
+      }
+    },
+    {
+      "id": "scene",
+      "name": "BRB",
+      "settings": {
+        "items": [
+          {
+            "name": "Backdrop"
+          },
+          {
+            "name": "Overlay"
+          },
+          {
+            "name": "Logo"
+          }
+        ]
+      }
+    }
+  ]
+}

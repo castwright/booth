@@ -275,6 +275,9 @@ class MainWindow(QMainWindow):
         theme = QAction("&Theme…", self)
         theme.triggered.connect(self.pick_theme)
         desk.addAction(theme)
+        obs = QAction("&Import from OBS…", self)
+        obs.triggered.connect(self.import_from_obs)
+        desk.addAction(obs)
         desk.addSeparator()
         quit_ = QAction("&Quit", self)
         quit_.setShortcut("Ctrl+Q")
@@ -289,6 +292,16 @@ class MainWindow(QMainWindow):
         reset.triggered.connect(self.reset_layout)
         docks.addAction(reset)
         return bar
+
+    def import_from_obs(self) -> None:
+        """Import from OBS… (desk#58), over the scene editor it lands in."""
+        dock = self.docks["editor"]
+        dock.show()
+        dock.raise_()
+        if self.editor.show_obs_import() is None:
+            QMessageBox.information(
+                self, "Import from OBS", "Connect to an engine first: the import runs there."
+            )
 
     # ---- the engine ----
 
