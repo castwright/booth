@@ -77,7 +77,7 @@ from .model import (
     rotation_of,
     source_has_picture,
 )
-from .obs_import import ObsImportDialog, WindowPass, where
+from .obs_import import ObsImportDialog, WindowPass, ids_in, where
 from .overlays import OverlayDialog, OverlayTokens
 from .still import PreviewStill
 
@@ -633,10 +633,12 @@ class SceneEditor(QWidget):
         elif change == "imported" and self.obs_dialog is None and self.engine is not None:
             # Someone else's import: say so, as the scenes change under the editor.
             d = self.engine.state.get("obs_import") or {}
-            n = d.get("scenes")
+            sc = d.get("scenes")
+            n = sc if isinstance(sc, int) else len(ids_in(sc, "add", "replace"))
             how = "replaced the scenes with" if d.get("mode") == "replace" else "merged in"
+            name = d.get("name")
             self.show_message(
-                f"An OBS import {how} {n if isinstance(n, int) else 'some'} scenes.", "info"
+                f"An OBS import{f' of {name}' if name else ''} {how} {n} scenes.", "info"
             )
 
     def refresh(self, then: Callable[[], None] | None = None) -> None:

@@ -9,7 +9,7 @@ import pytest
 from PySide6.QtCore import Qt
 
 from castwright_desk.editor.obs_import import ObsImportDialog, read_notes, where
-from fake_obs_import import FIXTURES, OBS_DIR
+from fake_obs_import import FIXTURES, FLATPAK_DIR, OBS_DIR
 from test_editor_panel import ed, settle  # noqa: F401  (the fixture)
 
 BENCH = f"{OBS_DIR}/BENCH.json"
@@ -108,18 +108,30 @@ def test_where_a_note_leads():
 # ---- picking ----
 
 
-def test_it_lists_obs_folder_on_the_engines_machine(ed, qtbot):  # noqa: F811
+def test_it_lists_obs_folders_on_the_engines_machine(ed, qtbot):  # noqa: F811
     d = open_dialog(ed, qtbot)
-    assert OBS_DIR in d.folder.text()
-    assert [r.split("   ")[0] for r in rows(d.collections)] == ["BENCH", "Untitled"]
+    assert "newest first" in d.folder.text()
+    assert OBS_DIR in d.folder.toolTip() and FLATPAK_DIR in d.folder.toolTip()
+    assert [r.split("   ·   ")[:2] for r in rows(d.collections)] == [
+        ["BENCH", "5 scenes"],
+        ["Untitled", "0 scenes"],
+    ]
     assert d.collections.item(0).toolTip() == BENCH
     assert d.preview_btn.isEnabled()
     # One dialog at a time: asking again brings it forward.
     assert ed.show_obs_import() is d
 
 
+def test_empty_obs_folders_point_at_browse(ed, qtbot):  # noqa: F811
+    ed.sock.obs.files = {}
+    d = open_dialog(ed, qtbot)
+    assert f"No scene collections in {OBS_DIR} or {FLATPAK_DIR}" in d.folder.text()
+    assert not d.preview_btn.isEnabled()
+
+
 def test_no_obs_on_the_engines_machine_points_at_browse(ed, qtbot):  # noqa: F811
-    ed.sock.obs.dir = None
+    ed.sock.obs.dirs = []
+    ed.sock.obs.files = {}
     d = open_dialog(ed, qtbot)
     assert "isn't installed" in d.folder.text()
     assert d.collections.count() == 0
@@ -190,10 +202,16 @@ def test_back_goes_to_the_list(ed, qtbot):  # noqa: F811
 def test_the_mode_says_what_happens_to_the_scenes_there(ed, qtbot):  # noqa: F811
     d = preview_bench(ed, qtbot)
     assert d.merge_radio.isChecked()
-    assert "join the 2 scenes" in d.mode_note.text()
+    note = d.mode_note.text()
+    assert note.startswith("Adds 5 scenes and 7 sources.")
+    assert "Names already taken got a number: Mic (2), Logo (2), BRB (2)." in note
     assert d.apply_btn.text() == "Merge in"
     d.replace_radio.setChecked(True)
-    assert "2 scenes there now and their sources go" in d.mode_note.text()
+    note = d.mode_note.text()
+    assert note.startswith("Adds 4 scenes and 5 sources, replaces 1 scene and 2 sources.")
+    assert "removes" not in note
+    assert "Keeps <b>Main</b>: it's on program." in note
+    assert "Undo brings back" in note
     assert d.apply_btn.text() == "Replace"
 
 
@@ -206,10 +224,14 @@ def test_merge_adds_beside_and_numbers_taken_names(ed, qtbot):  # noqa: F811
     call = [c for c in ed.sock.calls if c["method"] == "import.obs.apply"][-1]
     assert call["params"] == {"path": BENCH, "mode": "merge"}
     names = [s["name"] for s in ed.cfg["scenes"]]
-    assert names == ["Main", "Be right back", "Starting", "Live", "Chat", "Overlay", "BRB"]
-    assert "Camera (2)" in [s["name"] for s in ed.cfg["sources"]]
-    assert "Merged in 5 scenes and 7 sources" in d.done_title.text()
-    assert "Camera → Camera (2)" in d.done_title.text()
+    assert names == ["Main", "Be right back", "Starting", "Live", "Chat", "Overlay", "BRB (2)"]
+    assert {"Logo (2)", "Mic (2)"} <= {s["name"] for s in ed.cfg["sources"]}
+    live = next(s for s in ed.cfg["scenes"] if s["id"] == "live")
+    assert {"source": "mic-2"} in live["items"]
+    title = d.done_title.text()
+    assert "Imported BENCH, merged in." in title
+    assert "Added 5 scenes and 7 sources." in title
+    assert "Mic (2), Logo (2), BRB (2)" in title
     # The editor's own scenes are still there, and the editor shows them all.
     assert ed.scene_pick.count() == 7
 
@@ -218,8 +240,17 @@ def test_replace_then_undo_puts_the_scenes_back(ed, qtbot):  # noqa: F811
     before = [s["id"] for s in ed.cfg["scenes"]]
     d = preview_bench(ed, qtbot)
     apply(ed, qtbot, d, "replace")
-    assert [s["id"] for s in ed.cfg["scenes"]] == ["starting", "live", "chat", "overlay", "brb"]
-    assert "Replaced the scenes with 5 scenes" in d.done_title.text()
+    # The scene on program stays.
+    assert [s["id"] for s in ed.cfg["scenes"]] == [
+        "starting",
+        "live",
+        "chat",
+        "overlay",
+        "brb",
+        "main",
+    ]
+    assert "Imported BENCH, replaced the scenes." in d.done_title.text()
+    assert "Kept <b>Main</b>: it's on program." in d.done_title.text()
     assert d.undo_btn.isEnabled()
     d.undo_btn.click()
     settle(qtbot, ed)
@@ -242,7 +273,7 @@ def test_undo_waits_for_no_change_since(ed, qtbot):  # noqa: F811
 
 def test_a_refused_import_is_said_and_stays_on_the_preview(ed, qtbot):  # noqa: F811
     d = preview_bench(ed, qtbot)
-    ed.sock.obs.refuse = "the config couldn't be saved"
+    ed.sock.obs.refuse = "the running engine refused the edit"
     d.apply_btn.click()
     qtbot.waitUntil(lambda: "Couldn't import it" in d.status.text())
     assert d.pages.currentWidget() is d.preview_page
@@ -264,15 +295,42 @@ def test_show_goes_to_the_source_in_the_editor(ed, qtbot):  # noqa: F811
     assert not d.show_btn.isEnabled()
 
 
-def test_cli_style_string_notes_still_lead_to_their_source(ed, qtbot):  # noqa: F811
-    ed.sock.obs.string_notes = True
+def test_notes_follow_a_merges_renames(ed, qtbot):  # noqa: F811
     d = preview_bench(ed, qtbot)
-    assert rows(d.preview_notes)[0].startswith("⚠")
-    apply(ed, qtbot, d, "replace")
-    chat = next(i for i, n in enumerate(d.notes) if n.source == "chat-window")
-    d.done_notes.setCurrentRow(chat)
+    apply(ed, qtbot, d, "merge")
+    mic = next(i for i, n in enumerate(d.notes) if "`Mic`" in n.text)
+    assert d.notes[mic].source == "mic-2"
+    d.done_notes.setCurrentRow(mic)
     d.show_btn.click()
-    qtbot.waitUntil(lambda: ed.scene_id == "chat" and ed.sel == 0)
+    qtbot.waitUntil(lambda: ed.scene_id == "starting" and ed.sel == 2)
+    assert ed.item()["source"] == "mic-2"
+
+
+def test_a_second_import_changes_nothing(ed, qtbot):  # noqa: F811
+    d = preview_bench(ed, qtbot)
+    apply(ed, qtbot, d, "merge")
+    seq = ed.cfg["seq"]
+    d.close_btn.click()
+    qtbot.waitUntil(lambda: ed.obs_dialog is None)
+    d = preview_bench(ed, qtbot)
+    assert "would change nothing" in d.mode_note.text()
+    assert not d.apply_btn.isEnabled()
+    # Asked anyway (another client got there between preview and apply, say).
+    d.preview["merge"]["unchanged"] = False
+    d._render()
+    d.apply_btn.click()
+    qtbot.waitUntil(lambda: d.pages.currentWidget() is d.done_page)
+    assert "nothing to import" in d.done_title.text()
+    assert ed.sock.seq == seq
+    assert not d.undo_btn.isEnabled()
+
+
+def test_problems_stop_the_import(ed, qtbot):  # noqa: F811
+    ed.sock.obs.problems = ["scene `main` is on program and the import has no scenes"]
+    d = preview_bench(ed, qtbot)
+    assert "can't be imported" in d.mode_note.text()
+    assert "is on program" in d.mode_note.text()
+    assert not d.apply_btn.isEnabled()
 
 
 # ---- window captures ----
@@ -302,22 +360,52 @@ def test_the_walk_through_the_window_captures(ed, qtbot):  # noqa: F811
     qtbot.waitUntil(lambda: ed.obs_dialog is None)
 
 
-def test_no_window_captures_no_walk(ed, qtbot):  # noqa: F811
+def test_no_window_captures_no_walk(ed, qtbot, tmp_path):  # noqa: F811
+    f = tmp_path / "Plain.json"
+    f.write_text(
+        json.dumps(
+            {
+                "name": "Plain",
+                "sources": [
+                    {"id": "color_source_v3", "name": "Wall", "settings": {}},
+                    {
+                        "id": "scene",
+                        "name": "Wall scene",
+                        "settings": {"items": [{"name": "Wall"}]},
+                    },
+                ],
+            }
+        )
+    )
     d = open_dialog(ed, qtbot)
-    d.collections.setCurrentRow(1)
-    d.preview_btn.click()
+    d.read_file(str(f))
     qtbot.waitUntil(lambda: d.pages.currentWidget() is d.preview_page)
     assert rows(d.preview_notes) == ["Nothing to note: everything carries over."]
     apply(ed, qtbot, d, "merge")
     assert not d.windows_btn.isVisibleTo(d)
 
 
+def test_an_empty_collection_changes_nothing(ed, qtbot):  # noqa: F811
+    d = open_dialog(ed, qtbot)
+    d.collections.setCurrentRow(1)
+    d.preview_btn.click()
+    qtbot.waitUntil(lambda: d.pages.currentWidget() is d.preview_page)
+    assert "would change nothing" in d.mode_note.text()
+    assert not d.apply_btn.isEnabled()
+
+
 # ---- elsewhere ----
 
 
 def test_another_clients_import_is_said(ed, qtbot):  # noqa: F811
-    ed.engine.on_message({"event": "import.obs.applied", "data": {"mode": "replace", "scenes": 10}})
-    assert "replaced the scenes with 10 scenes" in ed.message.text()
+    plan = {"add": ["a", "b"], "replace": ["c"], "same": ["d"], "remove": [], "keep": []}
+    ed.engine.on_message(
+        {
+            "event": "import.obs.applied",
+            "data": {"name": "BENCH", "mode": "replace", "seq": 9, "scenes": plan},
+        }
+    )
+    assert "An OBS import of BENCH replaced the scenes with 3 scenes." in ed.message.text()
 
 
 def test_not_connected_no_import(ed, qtbot):  # noqa: F811

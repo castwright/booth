@@ -1,7 +1,10 @@
-"""A stand-in for the engine's OBS import (castwright/castwright#282), for the desk's tests.
+"""A stand-in for the engine's OBS import (castwright/castwright#282, #285), for the desk's
+tests.
 
-It answers ``import.obs.collections``, ``import.obs.preview`` and ``import.obs.apply`` the way
-the issue sketches them. The conversion is a small cut of ``castwright_core::import_obs``:
+It answers ``import.obs.collections``, ``import.obs.preview`` and ``import.obs.apply`` in the
+wire format posted on castwright/desk#58: plain-string notes as the CLI prints them, and a
+``replace`` and a ``merge`` plan (``add``/``replace``/``same``/``remove``/``keep``, ``renamed``,
+``problems``, ``unchanged``). The conversion is a small cut of ``castwright_core::import_obs``:
 enough source kinds, notes and scene items for the desk to show, not the real mapping.
 """
 
@@ -16,6 +19,7 @@ from typing import Any
 FIXTURES = Path(__file__).parent / "fixtures"
 #: Where the fake engine says OBS keeps its collections.
 OBS_DIR = "/home/castwright/.config/obs-studio/basic/scenes"
+FLATPAK_DIR = "/home/castwright/.var/app/com.obsproject.Studio/config/obs-studio/basic/scenes"
 
 #: OBS source ids → the Castwright kind they become (None: left out).
 KINDS = {
@@ -30,6 +34,10 @@ KINDS = {
 }
 
 
+class Refused(Exception):
+    pass
+
+
 def slug(name: str, taken: set[str]) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "item"
     out, n = base, 2
@@ -40,8 +48,8 @@ def slug(name: str, taken: set[str]) -> str:
 
 
 def convert(collection: dict[str, Any]) -> dict[str, Any]:
-    """An OBS collection → ``{"sources", "scenes", "notes"}`` in the engine's shapes."""
-    notes: list[dict[str, Any]] = []
+    """An OBS collection → ``{"sources", "scenes", "notes"}``, notes as the CLI's strings."""
+    notes: list[str] = []
     sources: list[dict[str, Any]] = []
     ids: dict[str, str] = {}
     taken: set[str] = set()
@@ -52,9 +60,7 @@ def convert(collection: dict[str, Any]) -> dict[str, Any]:
         name = s["name"]
         kind = KINDS.get(s.get("id", ""))
         if kind is None:
-            notes.append(
-                {"text": f"`{name}`: OBS source kind `{s.get('id')}` isn't supported; left out"}
-            )
+            notes.append(f"`{name}`: OBS source kind `{s.get('id')}` isn't supported; left out")
             continue
         sid = slug(name, taken)
         ids[name] = sid
@@ -64,32 +70,18 @@ def convert(collection: dict[str, Any]) -> dict[str, Any]:
             src.update(url=settings.get("url", ""), width=800, height=600)
             if settings.get("css"):
                 notes.append(
-                    {
-                        "text": f"`{name}`: OBS's custom CSS isn't injected; "
-                        "the page shows as it is served",
-                        "source": sid,
-                    }
+                    f"`{name}`: OBS's custom CSS isn't injected; the page shows as it is served"
                 )
         elif kind == "window-capture":
             src["title_hint"] = settings.get("capture_window", name)
             notes.append(
-                {
-                    "text": f"`{name}`: window capture — pick the window once when the engine "
-                    "first starts it",
-                    "source": sid,
-                    "action": "pick-window",
-                }
+                f"`{name}`: window capture — pick the window once when the engine first starts it"
             )
         elif kind == "pipewire-audio":
             src["node"] = settings.get("device_id", "")
             if src["node"] in ("", "default"):
                 notes.append(
-                    {
-                        "text": f"`{name}`: OBS used the default device; "
-                        "name the PipeWire node in `node`",
-                        "source": sid,
-                        "action": "check",
-                    }
+                    f"`{name}`: OBS used the default device; name the PipeWire node in `node`"
                 )
         elif kind == "color":
             src["color"] = "#000000"
@@ -114,80 +106,112 @@ def convert(collection: dict[str, Any]) -> dict[str, Any]:
                 items.append({"scene": scene_ids[target]})
             else:
                 notes.append(
-                    {
-                        "text": f"scene `{s['name']}`: item `{target}` was left out "
-                        "(its source didn't import)",
-                        "scene": scene_ids[s["name"]],
-                    }
+                    f"scene `{s['name']}`: item `{target}` was left out (its source didn't import)"
                 )
         scenes.append({"id": scene_ids[s["name"]], "name": s["name"], "items": items})
     return {"sources": sources, "scenes": scenes, "notes": notes}
 
 
-def summary(out: dict[str, Any]) -> dict[str, Any]:
+def _empty() -> dict[str, list[Any]]:
+    return {"add": [], "replace": [], "same": [], "remove": [], "keep": []}
+
+
+def plan(cfg: dict[str, Any], out: dict[str, Any], mode: str) -> dict[str, Any]:
+    """What applying ``out`` in ``mode`` would do, plus the config it would leave (``_cfg``)."""
+    new = copy.deepcopy(cfg)
+    scenes, sources, renamed = _empty(), _empty(), []
+    if mode == "merge":
+        src_map: dict[str, str] = {}
+        have = {s["id"]: s for s in new["sources"]}
+        for s in out["sources"]:
+            sid, name, n = s["id"], s["name"], 2
+            while sid in have and have[sid] != {**s, "id": sid, "name": name}:
+                sid, name, n = f"{s['id']}-{n}", f"{s['name']} ({n})", n + 1
+            src_map[s["id"]] = sid
+            if sid in have:
+                sources["same"].append(sid)
+                continue
+            if sid != s["id"]:
+                renamed.append({"kind": "source", "from": s["id"], "to": sid, "name": name})
+            have[sid] = {**s, "id": sid, "name": name}
+            new["sources"].append(have[sid])
+            sources["add"].append(sid)
+        have_sc = {s["id"]: s for s in new["scenes"]}
+        scene_map: dict[str, str] = {}
+        remapped = []
+        for s in out["scenes"]:
+            items = [
+                {**it, "source": src_map.get(it["source"], it["source"])} if "source" in it else it
+                for it in s["items"]
+            ]
+            remapped.append({**s, "items": items})
+        for s in remapped:
+            sid, name, n = s["id"], s["name"], 2
+            while sid in have_sc and have_sc[sid] != {**s, "id": sid, "name": name}:
+                sid, name, n = f"{s['id']}-{n}", f"{s['name']} ({n})", n + 1
+            scene_map[s["id"]] = sid
+            if sid in have_sc:
+                scenes["same"].append(sid)
+                continue
+            if sid != s["id"]:
+                renamed.append({"kind": "scene", "from": s["id"], "to": sid, "name": name})
+            have_sc[sid] = {**s, "id": sid, "name": name}
+            new["scenes"].append(have_sc[sid])
+            scenes["add"].append(sid)
+        for s in new["scenes"]:
+            for it in s["items"]:
+                if "scene" in it and s["id"] in scenes["add"]:
+                    it["scene"] = scene_map.get(it["scene"], it["scene"])
+    else:
+        keep_scene = cfg.get("program_scene")
+        imported_scenes = {s["id"] for s in out["scenes"]}
+        kept_sc = [
+            s for s in cfg["scenes"] if s["id"] == keep_scene and s["id"] not in imported_scenes
+        ]
+        kept_src_ids = {it.get("source") for s in kept_sc for it in s["items"]}
+        imported_sources = {s["id"] for s in out["sources"]}
+        kept_src = [
+            s for s in cfg["sources"] if s["id"] in kept_src_ids and s["id"] not in imported_sources
+        ]
+        for things, plan_part, was in (
+            (out["sources"], sources, {s["id"]: s for s in cfg["sources"]}),
+            (out["scenes"], scenes, {s["id"]: s for s in cfg["scenes"]}),
+        ):
+            for s in things:
+                key = "add" if s["id"] not in was else "same" if was[s["id"]] == s else "replace"
+                plan_part[key].append(s["id"])
+        kept = {s["id"] for s in kept_sc} | {s["id"] for s in kept_src}
+        scenes["remove"] = [s["id"] for s in cfg["scenes"] if s["id"] not in imported_scenes | kept]
+        sources["remove"] = [
+            s["id"] for s in cfg["sources"] if s["id"] not in imported_sources | kept
+        ]
+        scenes["keep"] = [{"id": s["id"], "why": "it's on program"} for s in kept_sc]
+        sources["keep"] = [
+            {"id": s["id"], "why": f"scene `{keep_scene}` uses it"} for s in kept_src
+        ]
+        new["sources"] = copy.deepcopy(out["sources"]) + kept_src
+        new["scenes"] = copy.deepcopy(out["scenes"]) + kept_sc
+    unchanged = not any(p[k] for p in (scenes, sources) for k in ("add", "replace", "remove"))
     return {
-        "scenes": [
-            {"id": s["id"], "name": s["name"], "items": len(s["items"])} for s in out["scenes"]
-        ],
-        "sources": [{"id": s["id"], "name": s["name"], "kind": s["kind"]} for s in out["sources"]],
-        "notes": out["notes"],
+        "mode": mode,
+        "unchanged": unchanged,
+        "scenes": scenes,
+        "sources": sources,
+        "renamed": renamed,
+        "problems": [],
+        "_cfg": new,
     }
 
 
-def merge(cfg: dict[str, Any], out: dict[str, Any]) -> dict[str, str]:
-    """Adds ``out`` to ``cfg``; ids and names already there get a suffix. Returns the renames."""
-    renamed: dict[str, str] = {}
-    src_ids = {s["id"] for s in cfg["sources"]}
-    scene_ids = {s["id"] for s in cfg["scenes"]}
-    src_map: dict[str, str] = {}
-    scene_map: dict[str, str] = {}
-    names = {s.get("name") for s in cfg["sources"]} | {s.get("name") for s in cfg["scenes"]}
-
-    def fresh(name: str) -> str:
-        if name not in names:
-            names.add(name)
-            return name
-        n = 2
-        while f"{name} ({n})" in names:
-            n += 1
-        names.add(f"{name} ({n})")
-        renamed[name] = f"{name} ({n})"
-        return f"{name} ({n})"
-
-    for s in out["sources"]:
-        new = slug(s["id"], src_ids)
-        src_map[s["id"]] = new
-        cfg["sources"].append({**s, "id": new, "name": fresh(s["name"])})
-    for s in out["scenes"]:
-        scene_map[s["id"]] = slug(s["id"], scene_ids)
-    for s in out["scenes"]:
-        items = []
-        for it in s["items"]:
-            if "source" in it:
-                items.append({**it, "source": src_map[it["source"]]})
-            else:
-                items.append({**it, "scene": scene_map[it["scene"]]})
-        cfg["scenes"].append(
-            {**s, "id": scene_map[s["id"]], "name": fresh(s["name"]), "items": items}
-        )
-    out["notes"] = [
-        {
-            **n,
-            **({"source": src_map[n["source"]]} if n.get("source") in src_map else {}),
-            **({"scene": scene_map[n["scene"]]} if n.get("scene") in scene_map else {}),
-        }
-        for n in out["notes"]
-    ]
-    out["sources"] = [{**s, "id": src_map[s["id"]]} for s in out["sources"]]
-    out["scenes"] = [{**s, "id": scene_map[s["id"]]} for s in out["scenes"]]
-    return renamed
+def _public(p: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in p.items() if not k.startswith("_")}
 
 
 class ObsImports:
     """The engine's side: the collections on its machine and what preview and apply answer."""
 
     def __init__(self) -> None:
-        self.dir: str | None = OBS_DIR
+        self.dirs: list[str] = [OBS_DIR, FLATPAK_DIR]
         #: Path on the engine's machine → the collection's JSON.
         self.files: dict[str, dict[str, Any]] = {
             f"{OBS_DIR}/BENCH.json": json.loads((FIXTURES / "obs-bench.json").read_text()),
@@ -195,54 +219,68 @@ class ObsImports:
         }
         #: Answer every import call with this error (an engine from before #282, say).
         self.refuse: str | None = None
-        #: Plain-string notes, as the CLI prints them.
-        self.string_notes = False
+        #: Put these in every plan's ``problems`` (and refuse apply with a 409).
+        self.problems: list[str] = []
 
     def collections(self) -> dict[str, Any]:
-        return {
-            "dir": self.dir,
-            "collections": [
-                {"name": c.get("name") or Path(p).stem, "path": p, "modified": 1765000000 + i}
-                for i, (p, c) in enumerate(sorted(self.files.items()))
-            ]
-            if self.dir
-            else [],
-        }
+        found = [
+            {
+                "name": c.get("name") or Path(p).stem,
+                "path": p,
+                "scenes": sum(1 for s in c["sources"] if s.get("id") == "scene"),
+                "modified_ms": 1765051200000 - i * 86_400_000,
+            }
+            for i, (p, c) in enumerate(sorted(self.files.items()))
+        ]
+        return {"dirs": self.dirs, "collections": found}
 
     def _collection(self, params: dict[str, Any]) -> dict[str, Any]:
+        if ("collection" in params) == ("path" in params):
+            raise Refused("give exactly one of `collection` and `path`")
         if "collection" in params:
             c = params["collection"]
-            if not isinstance(c, dict) or "sources" not in c:
-                raise ValueError("that isn't an OBS scene collection")
+            if not isinstance(c, dict) or not isinstance(c.get("sources"), list):
+                raise Refused("that isn't an OBS scene collection")
             return c
-        path = params.get("path")
+        path = params["path"]
         if path not in self.files:
-            raise ValueError(f"no such file: {path}")
+            raise Refused(f"no such file: {path}")
         return self.files[path]
 
-    def _notes(self, out: dict[str, Any]) -> dict[str, Any]:
-        if self.string_notes:
-            out["notes"] = [n["text"] for n in out["notes"]]
-        return out
+    def preview(self, cfg: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
+        if "mode" in params:
+            raise Refused("preview takes no `mode`")
+        c = self._collection(params)
+        out = convert(c)
+        plans = {m: _public(plan(cfg, out, m)) for m in ("replace", "merge")}
+        for p in plans.values():
+            p["problems"] = list(self.problems)
+        return {
+            "name": c.get("name"),
+            "canvas": cfg["canvas"],
+            "resolution": None,
+            "program_scene": out["scenes"][0]["id"] if out["scenes"] else None,
+            "scenes": [
+                {"id": s["id"], "name": s["name"], "items": len(s["items"])} for s in out["scenes"]
+            ],
+            "sources": [
+                {"id": s["id"], "name": s["name"], "kind": s["kind"]} for s in out["sources"]
+            ],
+            "notes": out["notes"],
+            **plans,
+        }
 
-    def preview(self, params: dict[str, Any]) -> dict[str, Any]:
-        return self._notes(summary(convert(self._collection(params))))
-
-    def apply(self, cfg: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
-        """Changes ``cfg`` in place and returns the answer, less ``change`` and ``state``."""
+    def apply(
+        self, cfg: dict[str, Any], params: dict[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """The answer (less ``change`` and ``state``) and the config it leaves."""
         mode = params.get("mode")
         if mode not in ("replace", "merge"):
-            raise ValueError(f"mode must be replace or merge, not {mode!r}")
-        out = convert(self._collection(params))
-        renamed: dict[str, str] = {}
-        if mode == "replace":
-            cfg["sources"] = copy.deepcopy(out["sources"])
-            cfg["scenes"] = copy.deepcopy(out["scenes"])
-            if out["scenes"]:
-                cfg["program_scene"] = out["scenes"][0]["id"]
-        else:
-            renamed = merge(cfg, out)
-        answer = self._notes(summary(out))
-        answer["mode"] = mode
-        answer["renamed"] = renamed
-        return answer
+            raise Refused("`mode` must be replace or merge")
+        c = self._collection(params)
+        if self.problems:
+            raise Refused("the plan has problems: " + "; ".join(self.problems))
+        out = convert(c)
+        p = plan(cfg, out, mode)
+        new = p.pop("_cfg")
+        return {"name": c.get("name"), **p, "notes": out["notes"]}, new

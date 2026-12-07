@@ -13,7 +13,7 @@ from typing import Any
 from PySide6.QtCore import QObject, QTimer
 
 from conftest import FakeSocket
-from fake_obs_import import ObsImports
+from fake_obs_import import ObsImports, Refused
 
 AUDIO_DEVICES = [
     {
@@ -234,26 +234,36 @@ class EditorSocket(FakeSocket):
             if method == "import.obs.collections":
                 self._reply(cid, self.obs.collections())
             elif method == "import.obs.preview":
-                self._reply(cid, self.obs.preview(params))
+                self._reply(cid, self.obs.preview(self.cfg, params))
             elif method == "import.obs.apply":
-                before = copy.deepcopy(self.cfg)
-                answer = self.obs.apply(self.cfg, params)
-                self.undo.append(before)
+                answer, new = self.obs.apply(self.cfg, params)
+                if answer["unchanged"]:
+                    self._reply(cid, {**answer, "change": None, "state": self._state()})
+                    return
+                self.undo.append(copy.deepcopy(self.cfg))
                 self.redo.clear()
+                self.cfg = new
                 self._changed(cid, answer)
                 self.engine.on_message(
                     {
                         "event": "import.obs.applied",
-                        "data": {"mode": answer["mode"], "scenes": len(answer["scenes"])},
+                        "data": {
+                            k: answer[k] for k in ("name", "mode", "scenes", "sources", "renamed")
+                        }
+                        | {"seq": self.seq},
                     }
                 )
             else:
                 self._reply(cid, error=f"no method {method}")
-        except ValueError as e:
+        except Refused as e:
             self._reply(cid, error=str(e))
+
+    def _state(self) -> dict[str, Any]:
+        return {"seq": self.seq, "can_undo": bool(self.undo), "can_redo": bool(self.redo)}
 
     def _changed(self, cid: int, answer: dict[str, Any] | None = None) -> None:
         self.seq += 1
         state = {"seq": self.seq, "can_undo": bool(self.undo), "can_redo": bool(self.redo)}
-        self._reply(cid, {**(answer or {}), "change": {"seq": self.seq}, "state": state})
+        change = {"seq": self.seq, "kind": "edit"} if answer else {"seq": self.seq}
+        self._reply(cid, {**(answer or {}), "change": change, "state": state})
         self.engine.on_message({"event": "scene.edited", "data": {"state": state}})

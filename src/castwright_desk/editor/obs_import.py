@@ -1,22 +1,26 @@
 """Import from OBS… (castwright/desk#58): an OBS scene collection into the engine's scenes.
 
 The engine does the conversion (castwright/castwright#282), the same one its
-``castwright-engine import-obs`` command does. The desk only picks, shows and applies:
+``castwright-engine import-obs`` command does. The desk only picks, shows and applies. The wire
+format is the one posted on desk#58:
 
-- ``import.obs.collections`` lists the collections in OBS's own folder on the engine's machine.
-  A ``.json`` from elsewhere is read here and sent whole.
-- ``import.obs.preview`` says which scenes and sources it would make, and the import notes
-  (custom CSS dropped, windows to pick, audio to name, kinds left out).
+- ``import.obs.collections`` lists the collections in OBS's folders on the engine's machine
+  (``dirs``), newest first. A ``.json`` from elsewhere is read here and sent whole.
+- ``import.obs.preview`` says which scenes and sources it would make, the import notes (custom
+  CSS dropped, windows to pick, audio to name, kinds left out), and a plan for each mode:
+  what it adds, replaces, leaves the same, removes and keeps (and why), what it renames, and
+  any problems that would stop it.
 - ``import.obs.apply`` replaces the scenes or merges them in, as one change: the editor's Undo
-  takes it back, and so does the dialog's own Undo while nothing else has changed since.
+  takes it back, and so does the dialog's own Undo while nothing else has changed since. A
+  second apply of the same collection changes nothing (``unchanged``, ``change: null``).
 
 Afterwards the dialog offers to walk through the window captures. The engine asks for each
 window on its own screen when it first starts the source, so the walk shows each one in the
 editor and says where to look.
 
-Notes come as objects (``text``, and ``source``/``scene``/``action`` when they're about one
-thing) or as the CLI's plain strings. For strings the desk finds the thing by the backquoted
-name the note starts with.
+Notes are the CLI's plain strings. The desk finds what each is about by the backquoted name it
+starts with, and follows the plan's renames to the id it ended up with. Objects (``text``, and
+``source``/``scene``/``action``) are read too, should the engine ever send them.
 """
 
 from __future__ import annotations
@@ -122,21 +126,105 @@ def where(cfg: Config | None, scene: str | None, source: str | None) -> tuple[st
     return (scene or "", None)
 
 
-def window_sources(answer: dict[str, Any]) -> list[str]:
-    """The window captures an import made, in the order it lists them."""
-    return [
-        s["id"]
-        for s in answer.get("sources", [])
-        if isinstance(s, dict) and s.get("kind") == WINDOW_KIND and "id" in s
-    ]
+def renames(plan: Any) -> dict[tuple[str, str], str]:
+    """A plan's ``renamed`` as ``(kind, from) → to``."""
+    out: dict[tuple[str, str], str] = {}
+    for r in (plan or {}).get("renamed") or [] if isinstance(plan, dict) else []:
+        if isinstance(r, dict) and all(isinstance(r.get(k), str) for k in ("kind", "from", "to")):
+            out[(r["kind"], r["from"])] = r["to"]
+    return out
 
 
-def _when(stamp: Any) -> str:
-    if not isinstance(stamp, int | float):
+def follow_renames(notes: list[Note], plan: Any) -> list[Note]:
+    """Points notes at the ids things ended up with after a merge renamed them."""
+    moved = renames(plan)
+    for n in notes:
+        if n.source:
+            n.source = moved.get(("source", n.source), n.source)
+        if n.scene:
+            n.scene = moved.get(("scene", n.scene), n.scene)
+    return notes
+
+
+def ids_in(part: Any, *keys: str) -> list[str]:
+    """The ids under ``keys`` of a plan's ``scenes`` or ``sources`` (``keep`` holds objects)."""
+    out: list[str] = []
+    for k in keys:
+        for x in (part or {}).get(k) or [] if isinstance(part, dict) else []:
+            x = x.get("id") if isinstance(x, dict) else x
+            if isinstance(x, str):
+                out.append(x)
+    return out
+
+
+def window_sources(preview: dict[str, Any], plan: Any) -> list[str]:
+    """The window captures an import put in the config, in the order the preview lists them:
+    the ones it added, replaced or found already there, under the ids they ended up with."""
+    moved = renames(plan)
+    there = set(ids_in((plan or {}).get("sources"), "add", "replace", "same"))
+    out = []
+    for s in preview.get("sources") or []:
+        if isinstance(s, dict) and s.get("kind") == WINDOW_KIND and isinstance(s.get("id"), str):
+            sid = moved.get(("source", s["id"]), s["id"])
+            if sid in there:
+                out.append(sid)
+    return out
+
+
+def _count(n: int, what: str) -> str:
+    return f"{n} {what}" + ("" if n == 1 else "s")
+
+
+def describe(plan: Any, names: dict[str, str], done: bool = False) -> str:
+    """What a plan does (or did), in a sentence or three of rich text."""
+    if not isinstance(plan, dict):
+        return ""
+    problems = [p for p in plan.get("problems") or [] if isinstance(p, str)]
+    if problems:
+        return "<b>This can't be imported:</b> " + _esc("; ".join(problems))
+    if plan.get("unchanged"):
+        return (
+            "Nothing changed: everything in it was already here."
+            if done
+            else "This would change nothing: everything in it is already here."
+        )
+    sc, src = plan.get("scenes"), plan.get("sources")
+    verbs = (
+        ("add", "Added" if done else "Adds"),
+        ("replace", "replaced" if done else "replaces"),
+        ("remove", "removed" if done else "removes"),
+    )
+    parts = []
+    for key, verb in verbs:
+        a, b = len(ids_in(sc, key)), len(ids_in(src, key))
+        if a or b:
+            parts.append(f"{verb.lower()} {_count(a, 'scene')} and {_count(b, 'source')}")
+    text = (", ".join(parts) or "changes nothing") + "."
+    text = text[0].upper() + text[1:]
+    same = len(ids_in(sc, "same"))
+    if same:
+        text += f" {_count(same, 'scene')} {'was' if same == 1 else 'were'} already there as is."
+    kept = [k for k in (sc or {}).get("keep") or [] if isinstance(k, dict) and "id" in k]
+    for k in kept:
+        name = _esc(names.get(k["id"], k["id"]))
+        text += f" {'Kept' if done else 'Keeps'} <b>{name}</b>: {_esc(str(k.get('why', '')))}."
+    taken = [r for r in plan.get("renamed") or [] if isinstance(r, dict)]
+    if taken:
+        listed = ", ".join(_esc(str(r.get("name") or r.get("to"))) for r in taken)
+        text += f"<br>Names already taken got a number: {listed}."
+    return text
+
+
+def can_apply(plan: Any) -> bool:
+    return isinstance(plan, dict) and not plan.get("problems") and not plan.get("unchanged")
+
+
+def _when(ms: Any) -> str:
+    if not isinstance(ms, int | float):
         return ""
     from datetime import datetime
 
-    return datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M")
+    return datetime.fromtimestamp(ms / 1000).strftime("%Y-%m-%d %H:%M")
 
 
 def _too_old(msg: str) -> bool:
@@ -340,14 +428,17 @@ class ObsImportDialog(QDialog):
         def got(r: Any) -> None:
             self.collections.clear()
             r = r if isinstance(r, dict) else {}
-            folder = r.get("dir")
+            dirs = [d for d in r.get("dirs") or [] if isinstance(d, str)]
             found = [c for c in r.get("collections") or [] if isinstance(c, dict) and "path" in c]
+            self.folder.setToolTip("\n".join(dirs))
             if found:
-                self.folder.setText(f"In {folder} on the engine's machine:")
-            elif folder:
                 self.folder.setText(
-                    f"No scene collections in {folder} on the engine's machine. Browse for an "
-                    "exported .json instead."
+                    "OBS's scene collections on the engine's machine, newest first:"
+                )
+            elif dirs:
+                self.folder.setText(
+                    f"No scene collections in {' or '.join(dirs)} on the engine's machine. "
+                    "Browse for an exported .json instead."
                 )
             else:
                 self.folder.setText(
@@ -355,10 +446,12 @@ class ObsImportDialog(QDialog):
                     "instead."
                 )
             for c in found:
-                when = _when(c.get("modified"))
-                row = QListWidgetItem(
-                    f"{c.get('name') or Path(c['path']).stem}" + (f"   ·   {when}" if when else "")
-                )
+                bits = [c.get("name") or Path(c["path"]).stem]
+                if isinstance(c.get("scenes"), int):
+                    bits.append(_count(c["scenes"], "scene"))
+                if _when(c.get("modified_ms")):
+                    bits.append(_when(c.get("modified_ms")))
+                row = QListWidgetItem("   ·   ".join(bits))
                 row.setData(Qt.ItemDataRole.UserRole, c["path"])
                 row.setToolTip(c["path"])
                 self.collections.addItem(row)
@@ -414,7 +507,8 @@ class ObsImportDialog(QDialog):
                 self.preview.get("scenes") or [],
                 self.preview.get("sources") or [],
             )
-            self.preview_title.setText(f"<b>{_esc(name)}</b>")
+            title = self.preview.get("name") or name
+            self.preview_title.setText(f"<b>{_esc(str(title))}</b>")
             self._fill_preview()
             self.pages.setCurrentWidget(self.preview_page)
             self._render()
@@ -435,10 +529,10 @@ class ObsImportDialog(QDialog):
             self.busy = False
             self.say("")
             self.answer = r if isinstance(r, dict) else {}
-            self.notes = read_notes(
-                self.answer.get("notes"),
-                self.answer.get("scenes") or [],
-                self.answer.get("sources") or [],
+            p = self.preview or {}
+            self.notes = follow_renames(
+                read_notes(self.answer.get("notes"), p.get("scenes") or [], p.get("sources") or []),
+                self.answer,
             )
             self._fill_done()
             self.pages.setCurrentWidget(self.done_page)
@@ -485,7 +579,7 @@ class ObsImportDialog(QDialog):
             self.show_wanted.emit(n.scene or "", n.source or "")
 
     def walk_windows(self) -> None:
-        ids = window_sources(self.answer or {})
+        ids = window_sources(self.preview or {}, self.answer)
         if ids:
             self.windows_wanted.emit(ids)
             self.accept()
@@ -544,32 +638,40 @@ class ObsImportDialog(QDialog):
                     self.tree.setCurrentItem(top.child(j))
                     return
 
-    def _render_mode(self) -> None:
+    def plan(self) -> Any:
+        """The preview's plan for the mode picked."""
+        return (self.preview or {}).get(self.mode())
+
+    def names(self) -> dict[str, str]:
+        """Ids → names, from the editor's config and the preview."""
+        out = {}
         cfg = self._config() or {}
-        n = len(cfg.get("scenes", []))
-        if self.mode() == "replace":
-            self.mode_note.setText(
-                f"The {n} scenes there now and their sources go. Undo brings them back."
-            )
-            self.apply_btn.setText("Replace")
-        else:
-            self.mode_note.setText(
-                f"They join the {n} scenes there now. A name already taken gets a number."
-            )
-            self.apply_btn.setText("Merge in")
+        p = self.preview or {}
+        for things in (cfg.get("scenes"), cfg.get("sources"), p.get("scenes"), p.get("sources")):
+            for t in things or []:
+                if isinstance(t, dict) and isinstance(t.get("id"), str):
+                    out[t["id"]] = t.get("name") or t["id"]
+        return out
+
+    def _render_mode(self) -> None:
+        text = describe(self.plan(), self.names())
+        if self.mode() == "replace" and can_apply(self.plan()):
+            text += " Undo brings back what was there."
+        self.mode_note.setText(text)
+        self.apply_btn.setText("Replace" if self.mode() == "replace" else "Merge in")
+        self._render()
 
     def _fill_done(self) -> None:
         a = self.answer or {}
-        scenes, sources = len(a.get("scenes") or []), len(a.get("sources") or [])
-        verb = "Replaced the scenes with" if a.get("mode") == "replace" else "Merged in"
-        text = f"<b>{verb} {scenes} scenes and {sources} sources.</b>"
-        renamed = a.get("renamed")
-        if isinstance(renamed, dict) and renamed:
-            names = ", ".join(f"{_esc(k)} → {_esc(v)}" for k, v in renamed.items())
-            text += f"<br>Renamed, as the names were taken: {names}."
-        self.done_title.setText(text)
+        name = _esc(str(a.get("name") or (self.preview or {}).get("name") or "the collection"))
+        how = "replaced the scenes" if a.get("mode") == "replace" else "merged in"
+        if a.get("unchanged"):
+            title = f"<b>{name}: nothing to import.</b>"
+        else:
+            title = f"<b>Imported {name}, {how}.</b>"
+        self.done_title.setText(f"{title}<br>{describe(a, self.names(), done=True)}")
         self._fill_notes(self.done_notes)
-        windows = window_sources(a)
+        windows = window_sources(self.preview or {}, a)
         self.windows_btn.setVisible(bool(windows))
         self.windows_btn.setText(
             f"Pick {len(windows)} window" + ("s…" if len(windows) != 1 else "…")
@@ -599,7 +701,9 @@ class ObsImportDialog(QDialog):
     def _render(self) -> None:
         self._render_pick()
         self.browse_btn.setEnabled(not self.busy)
-        self.apply_btn.setEnabled(not self.busy and self.params is not None)
+        self.apply_btn.setEnabled(
+            not self.busy and self.params is not None and can_apply(self.plan())
+        )
         self.back_btn.setEnabled(not self.busy)
         self._render_done_buttons()
 
