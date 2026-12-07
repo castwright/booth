@@ -4,8 +4,9 @@
     scripts/macos-sign.py APP --entitlements APP.entitlements [--identity ID] [--dry-run]
 
 Signs every piece of code in the bundle on its own, deepest first, then the
-bundle itself: loose Mach-O files (dylibs, Python extension modules, helper
-executables), then each nested bundle (Qt's .framework bundles and
+bundle itself: every Mach-O file (dylibs, Python extension modules,
+executables, framework binaries, even compiler .o files the notary service
+checks), then each nested bundle (Qt's .framework bundles and
 QtWebEngineProcess.app), then the app. Never `codesign --deep`: it signs
 nested code with the outer bundle's entitlements and options, and Apple
 advises against it.
@@ -28,7 +29,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import plistlib
 import subprocess
 import sys
 from collections.abc import Iterable
@@ -45,7 +45,6 @@ MACHO_MAGICS = {
     for m in ("feedface", "feedfacf", "cefaedfe", "cffaedfe", "cafebabe", "bebafeca")
 }
 FAT_MAGIC = bytes.fromhex("cafebabe")
-BIG_ENDIAN_MAGICS = {bytes.fromhex("feedface"), bytes.fromhex("feedfacf")}
 BUNDLE_SUFFIXES = (".app", ".framework")
 
 
@@ -59,58 +58,26 @@ class Target:
         return len(self.path.parts)
 
 
-MH_OBJECT = 1  # a compiler's .o: Mach-O, but not code that runs
+def is_macho(path: Path) -> bool:
+    """A thin or universal Mach-O file: what codesign signs and notarization checks.
 
-
-def macho_filetype(path: Path) -> int | None:
-    """The Mach-O file type (MH_EXECUTE, MH_DYLIB, MH_BUNDLE...), None if not Mach-O.
-
-    A universal binary reports its first slice's type.
+    A universal file counts whatever its slices hold: Python.framework's
+    python.o wraps LLVM bitcode, and the notary service still wants it signed.
     """
     try:
         with path.open("rb") as f:
-            head = f.read(32)
-            magic = head[:4]
-            if magic not in MACHO_MAGICS:
-                return None
-            if magic in (FAT_MAGIC, FAT_MAGIC[::-1]):
-                order = "big" if magic == FAT_MAGIC else "little"
-                nfat = int.from_bytes(head[4:8], order)
-                # Java class files share the fat magic; there this word is
-                # the class version (>= 45), never a small slice count.
-                if not 0 < nfat < 20:
-                    return None
-                f.seek(int.from_bytes(head[16:20], order))
-                head = f.read(16)
-                magic = head[:4]
-                if magic not in MACHO_MAGICS:
-                    return None
-            order = "big" if magic in BIG_ENDIAN_MAGICS else "little"
-            return int.from_bytes(head[12:16], order)
+            head = f.read(8)
     except OSError:
-        return None
-
-
-def is_code(path: Path) -> bool:
-    filetype = macho_filetype(path)
-    return filetype is not None and filetype != MH_OBJECT
-
-
-def bundle_main_executables(app: Path) -> set[Path]:
-    """Each nested bundle's own binary, which signing the bundle signs."""
-    mains = set()
-    for bundle in nested_bundles(app):
-        if bundle.suffix == ".app":
-            info = plistlib.loads((bundle / "Contents" / "Info.plist").read_bytes())
-            mains.add(bundle / "Contents" / "MacOS" / info["CFBundleExecutable"])
-        else:
-            # Versions/A/QtCore; the top-level QtCore is a symlink to it.
-            mains.update(
-                p
-                for p in (bundle / "Versions").glob(f"*/{bundle.stem}")
-                if p.is_file() and not p.is_symlink()
-            )
-    return mains
+        return False
+    magic = head[:4]
+    if magic not in MACHO_MAGICS:
+        return False
+    if magic in (FAT_MAGIC, FAT_MAGIC[::-1]):
+        nfat = int.from_bytes(head[4:8], "big" if magic == FAT_MAGIC else "little")
+        # Java class files share the fat magic; there this word is the class
+        # version (>= 45), never a small slice count.
+        return 0 < nfat < 20
+    return True
 
 
 def walk(root: Path) -> Iterable[tuple[Path, list[str], list[str]]]:
@@ -136,20 +103,23 @@ def plan(app: Path, entitlements: Path | None) -> list[list[Target]]:
     """The signing order: groups that can be signed in parallel, deepest first.
 
     A bundle seals the code inside it, so everything in it must be signed
-    before it is. Sorting by path depth gives that: a bundle's contents are
-    always deeper than the bundle. Paths of equal depth can't contain each
+    before it is. A bundle's main binary is signed on its own first, then
+    again, with the bundle's entitlements, when the bundle is. Sorting by
+    path depth gives that order: a bundle's contents are always deeper than
+    the bundle. Paths of equal depth can't contain each
     other, so each depth is one parallel group. The app is last, alone.
     """
     app = app.resolve()
-    mains = bundle_main_executables(app)
-    info = plistlib.loads((app / "Contents" / "Info.plist").read_bytes())
-    app_main = app / "Contents" / "MacOS" / info["CFBundleExecutable"]
     targets: list[Target] = []
 
+    # Every Mach-O file on its own, a bundle's main binary included: PySide6's
+    # frameworks come flattened out of the wheel (no Versions/Current link),
+    # so signing QtCore.framework doesn't reach Versions/A/QtCore. The notary
+    # service checks compiler .o files too, so they're signed as well.
     for here, _, files in walk(app / "Contents"):
         for name in files:
             path = here / name
-            if path != app_main and path not in mains and is_code(path):
+            if is_macho(path):
                 targets.append(Target(path, None))
 
     for bundle in nested_bundles(app):

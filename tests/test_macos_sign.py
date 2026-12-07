@@ -17,6 +17,7 @@ SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "macos-sign.py"
 # Little-endian 64-bit Mach-O headers: magic, cputype, cpusubtype, filetype.
 DYLIB = bytes.fromhex("cffaedfe") + bytes(8) + (6).to_bytes(4, "little") + bytes(16)
 EXECUTE = bytes.fromhex("cffaedfe") + bytes(8) + (2).to_bytes(4, "little") + bytes(16)
+BITCODE = bytes.fromhex("dec0170b") + bytes(28)  # LLVM bitcode wrapper
 OBJECT = bytes.fromhex("cffaedfe") + bytes(8) + (1).to_bytes(4, "little") + bytes(16)
 
 
@@ -67,6 +68,8 @@ def app(tmp_path: Path) -> Path:
     write(pkgs / "PySide6/QtCore.abi3.so", fat(DYLIB))
     write(pkgs / "PySide6/Qt/plugins/platforms/libqcocoa.dylib", DYLIB)
     write(pkgs / "PySide6/Qt/qml/objects-RelWithDebInfo/init.cpp.o", fat(OBJECT))
+    # Python's config/python.o: a universal wrapper around LLVM bitcode.
+    write(c / "Frameworks/Python.framework/Versions/3.13/lib/config/python.o", fat(BITCODE))
     write(pkgs / "PySide6/__init__.py", b"cafebabe is not a magic in text")
     write(pkgs / "Thing.class", bytes.fromhex("cafebabe") + (52).to_bytes(4, "big"))
     (pkgs / "PySide6/libalias.dylib").symlink_to("Qt/plugins/platforms/libqcocoa.dylib")
@@ -78,11 +81,22 @@ def flat(groups) -> list[Path]:
 
 
 def test_every_piece_of_code_once_and_nothing_else(sign, app: Path):
+    """Every Mach-O file on its own, .o and bundle binaries too: Apple's notary
+    service rejected a build that left them to their bundles (desk#55)."""
     c = app.resolve() / "Contents"
     qt = c / "Resources/app_packages/PySide6/Qt/lib"
+    core = qt / "QtWebEngineCore.framework"
     paths = flat(sign.plan(app, None))
     assert len(paths) == len(set(paths))
     assert set(paths) == {
+        c / "MacOS/Castwright",
+        c / "Frameworks/Python.framework/Versions/3.13/Python",
+        qt / "QtCore.framework/Versions/A/QtCore",
+        core / "Versions/A/QtWebEngineCore",
+        core / "Versions/A/Helpers/QtWebEngineProcess.app/Contents/MacOS/QtWebEngineProcess",
+        core / "Helpers/QtWebEngineProcess.app/Contents/MacOS/QtWebEngineProcess",
+        c / "Resources/app_packages/PySide6/Qt/qml/objects-RelWithDebInfo/init.cpp.o",
+        c / "Frameworks/Python.framework/Versions/3.13/lib/config/python.o",
         c / "Frameworks/Python.framework",
         c / "Frameworks/Python.framework/Versions/3.13/lib/python3.13/lib-dynload/_ssl.so",
         qt / "QtCore.framework",
@@ -122,6 +136,7 @@ def test_entitlements(sign, app: Path, tmp_path: Path):
     assert all(t.entitlements == sign.WEBENGINE_ENTITLEMENTS for t in helpers)
     assert sign.WEBENGINE_ENTITLEMENTS.is_file()
     others = [t for t in targets if t.path != app.resolve() and t not in helpers]
+    assert others
     assert all(t.entitlements is None for t in others)
 
 
@@ -140,5 +155,5 @@ def test_dry_run_signs_nothing(sign, app: Path, capsys, monkeypatch):
     monkeypatch.setattr(sign.subprocess, "run", lambda *a, **k: pytest.fail("ran codesign"))
     assert sign.main([str(app), "--dry-run"]) == 0
     out = capsys.readouterr().out
-    assert "9 targets in" in out
+    assert "17 targets in" in out
     assert out.index("QtWebEngineProcess.app") < out.index("QtWebEngineCore.framework\n")
