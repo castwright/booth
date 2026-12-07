@@ -342,14 +342,21 @@ def test_the_token_editor_saves_a_copy_on_a_real_engine(qtbot, owner, engine, se
     ed.author.setText("Tester")
     ed.author.textEdited.emit("Tester")
     # Every one of the engine's tokens is there to edit.
-    assert len(ed.fields) == 26 + 2 + 2 + 2
+    from castwright_desk.theme import COLORS, FONTS
+
+    assert len(ed.fields) == len(COLORS) + len(FONTS) + 2 + 2
+    assert ed.groups["On stream"].isAncestorOf(ed.fields[("colors", "twitch")])
     ed.fields[("colors", "accent")].set_color(QColor("#12ab34"))
     ed.preview()
     qtbot.waitUntil(lambda: ed.save.isEnabled() and not ed.problems.text(), timeout=5000)
     ed.save_theme()
     path = engine.tmp / "themes" / "dark-copy.cwtheme.toml"
     qtbot.waitUntil(path.exists, timeout=5000)
-    assert tomllib.loads(path.read_text())["colors"]["accent"] == "#12ab34"
+    saved = tomllib.loads(path.read_text())
+    assert saved["colors"]["accent"] == "#12ab34"
+    assert saved["colors"]["twitch"] == "#9146ff"
+    # The overlay font isn't written out, so it keeps following `ui`.
+    assert "overlay" not in saved["fonts"]
     qtbot.waitUntil(
         lambda: (
             d.list.currentItem() is not None
@@ -357,4 +364,31 @@ def test_the_token_editor_saves_a_copy_on_a_real_engine(qtbot, owner, engine, se
         ),
         timeout=5000,
     )
+    qapp.setStyleSheet("")
+
+
+def test_use_on_stream_sets_the_engines_active_theme(qtbot, owner, engine, settings, qapp):
+    from castwright_desk.themes_ui import ON_STREAM_MARK, DeskThemes, ThemeDialog
+
+    e, changes = connected(qtbot, owner, engine.conn)
+    qtbot.waitUntil(lambda: e.state["active_theme"] == "dark", timeout=5000)
+    themes = DeskThemes(qapp, settings)
+    d = ThemeDialog(themes, e)
+    qtbot.addWidget(d)
+    qtbot.waitUntil(lambda: d.list.count() >= 2, timeout=5000)
+    rows = {d.list.item(i).data(Qt.ItemDataRole.UserRole)["id"]: i for i in range(d.list.count())}
+    assert d.list.item(rows["dark"]).text().endswith(ON_STREAM_MARK)
+    d.list.setCurrentRow(rows["light"])
+    qtbot.waitUntil(d.on_stream.isEnabled, timeout=5000)
+    d.on_stream.click()
+    qtbot.waitUntil(lambda: e.state["active_theme"] == "light", timeout=5000)
+    assert engine.http("GET", "/themes/active")["id"] == "light"
+    assert d.list.item(rows["light"]).text().endswith(ON_STREAM_MARK)
+    assert "active_theme" in changes
+    # Another client picking one is heard here too.
+    engine.http("POST", "/themes/active", {"id": "dark"})
+    qtbot.waitUntil(lambda: e.state["active_theme"] == "dark", timeout=5000)
+    qtbot.waitUntil(lambda: d.list.item(rows["dark"]).text().endswith(ON_STREAM_MARK), timeout=5000)
+    d.reject()
+    assert themes.kept_id == "dark"
     qapp.setStyleSheet("")

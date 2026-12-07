@@ -47,6 +47,28 @@ COLORS = (
     "meter-ok",
     "meter-warn",
     "meter-hot",
+    # On stream (castwright/castwright#221): what overlays wear, and the platform badges.
+    "overlay-bg",
+    "overlay-fg",
+    "overlay-accent",
+    "twitch",
+    "youtube",
+)
+
+#: Font tokens, as in castwright_core::theme::FONTS. `overlay` follows `ui` when a theme
+#: leaves it out.
+FONTS = ("ui", "mono", "overlay")
+
+#: The tokens that style what goes on stream rather than the desk: (table, key).
+ON_STREAM = frozenset(
+    {
+        ("colors", "overlay-bg"),
+        ("colors", "overlay-fg"),
+        ("colors", "overlay-accent"),
+        ("colors", "twitch"),
+        ("colors", "youtube"),
+        ("fonts", "overlay"),
+    }
 )
 
 #: The size `rem` and `em` lengths are measured against, in pixels (a browser's default).
@@ -72,7 +94,7 @@ def token_var(table: str, key: str) -> str | None:
     """The CSS variable a token sets, or None for a token that doesn't exist."""
     if table == "colors" and key in COLORS:
         return f"--cw-{key}"
-    if table == "fonts" and key in ("ui", "mono"):
+    if table == "fonts" and key in FONTS:
         return "--cw-font" if key == "ui" else f"--cw-font-{key}"
     if table == "radii" and key in ("panel", "control"):
         return "--cw-radius" if key == "panel" else f"--cw-radius-{key}"
@@ -214,7 +236,9 @@ def builtin_base(theme_id: str) -> str:
 
 @dataclass(frozen=True)
 class QtTheme:
-    """A theme resolved for Qt: every token as a Qt value."""
+    """A theme resolved for Qt: every token as a Qt value. The on-stream colours are here too
+    (the desk's own badges can wear `twitch` and `youtube`); the overlay font isn't, as no
+    desk widget uses it."""
 
     colors: dict[str, QColor]
     font: QFont

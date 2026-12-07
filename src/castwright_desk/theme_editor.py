@@ -34,20 +34,28 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .theme import parse_color
+from .theme import ON_STREAM, parse_color
 from .themes_ui import DeskThemes, theme_id
 
 PREVIEW_DELAY_MS = 250
 
-TABLES = (
-    ("colors", "Colours", "#hex, rgb(), hsl() or transparent"),
+COLOR_HINT = "#hex, rgb(), hsl() or transparent"
+FONT_HINT = "Installed fonts, comma-separated, ending in a generic one such as sans-serif"
+LENGTH_HINT = "px up to 64, or rem / em up to 4"
+
+#: The editor's groups: (title, hint, which tokens). The desk's own tokens by table, then the
+#: ones that style what goes on stream, together.
+GROUPS: tuple[tuple[str, str, Callable[[str, str], bool]], ...] = (
+    ("Colours", COLOR_HINT, lambda t, k: t == "colors" and (t, k) not in ON_STREAM),
+    ("Fonts", FONT_HINT, lambda t, k: t == "fonts" and (t, k) not in ON_STREAM),
+    ("Corners", LENGTH_HINT, lambda t, k: t == "radii"),
+    ("Spacing", LENGTH_HINT, lambda t, k: t == "spacing"),
     (
-        "fonts",
-        "Fonts",
-        "Installed fonts, comma-separated, ending in a generic one such as sans-serif",
+        "On stream",
+        "What overlays wear, and the Twitch and YouTube badges. Colours as above; "
+        "leave the overlay font empty to use the ui font.",
+        lambda t, k: (t, k) in ON_STREAM,
     ),
-    ("radii", "Corners", "px up to 64, or rem / em up to 4"),
-    ("spacing", "Spacing", "px up to 64, or rem / em up to 4"),
 )
 
 
@@ -136,6 +144,14 @@ def draft_from(t: dict[str, Any], copy: bool) -> Draft:
         tokens.setdefault(k["table"], {})[k["key"]] = (
             ", ".join(font_list(v)) if k["table"] == "fonts" else v
         )
+    fonts = tokens.get("fonts", {})
+    if "overlay" in fonts:
+        # The engine fills the overlay font in from `ui` when a theme leaves it out. Written
+        # out, it would stop following `ui`, so it stays empty unless the theme set its own.
+        own = t.get("own")
+        unset = isinstance(own, dict) and "--cw-font-overlay" not in own
+        if unset or font_list(fonts["overlay"]) == font_list(fonts.get("ui", "")):
+            fonts["overlay"] = ""
     name = f"{t.get('name') or t['id']} copy" if copy else (t.get("name") or t["id"])
     return Draft(
         id=theme_id(name) if copy else t["id"],
@@ -269,18 +285,26 @@ class ThemeEditor(QDialog):
         body = QWidget()
         col = QVBoxLayout(body)
         col.addLayout(meta)
-        for table, title, hint in TABLES:
+        self.groups: dict[str, QGroupBox] = {}
+        every = [(t, k, v) for t, keys in draft.tokens.items() for k, v in keys.items()]
+        for title, hint, wanted in GROUPS:
+            mine = [(t, k, v) for t, k, v in every if wanted(t, k)]
+            if not mine:
+                continue
             box = QGroupBox(title)
+            self.groups[title] = box
             grid = QGridLayout(box)
             tip = QLabel(hint)
             tip.setProperty("cwRole", "muted")
             tip.setWordWrap(True)
             grid.addWidget(tip, 0, 0, 1, 4)
-            for i, (key, value) in enumerate(draft.tokens.get(table, {}).items()):
+            for i, (table, key, value) in enumerate(mine):
                 w = self._token(table, key, value)
                 self.fields[(table, key)] = w
                 r, c = divmod(i, 2)
-                grid.addWidget(QLabel(key), r + 1, c * 2)
+                # Among the on-stream colours, the font says it's one.
+                label = f"{key} font" if table == "fonts" and title == "On stream" else key
+                grid.addWidget(QLabel(label), r + 1, c * 2)
                 grid.addWidget(w, r + 1, c * 2 + 1)
             col.addWidget(box)
         if draft.css.strip():
@@ -337,6 +361,8 @@ class ThemeEditor(QDialog):
         if table == "colors":
             return ColorField(key, value, set_value)
         e = QLineEdit(value)
+        if (table, key) == ("fonts", "overlay"):
+            e.setPlaceholderText("the ui font")
         e.textEdited.connect(set_value)
         return e
 

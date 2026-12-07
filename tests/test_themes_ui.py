@@ -18,8 +18,9 @@ class FakeEngine:
 
     is_open = True
 
-    def __init__(self):
+    def __init__(self, active="dark"):
         self.calls = []
+        self.active = active
         self.themes = [
             {"id": "dark", "name": "Dark", "author": "Castwright", "builtin": True, "valid": True},
             {"id": "light", "name": "Light", "builtin": True, "valid": True},
@@ -37,7 +38,13 @@ class FakeEngine:
     def call(self, method, params=None, ok=None, err=None):
         self.calls.append((method, params))
         if method == "themes.list":
-            ok({"themes": self.themes})
+            listing = {"themes": self.themes}
+            if self.active is not None:
+                listing["active"] = self.active
+            ok(listing)
+        elif method == "themes.use":
+            self.active = params["id"]
+            ok({"id": params["id"]})
         elif method == "themes.get":
             tid = params["id"]
             css = MIDNIGHT_CSS if tid == "midnight" else None
@@ -112,7 +119,7 @@ def test_picking_previews_and_use_keeps(qtbot, qapp, settings):
     t = DeskThemes(qapp, settings)
     d = ThemeDialog(t, FakeEngine())
     qtbot.addWidget(d)
-    assert d.list.currentItem().text() == "Dark — Castwright"
+    assert d.list.currentItem().text() == "Dark — Castwright · on stream"
     broken = d.list.item(3)
     assert "can't be used: 2 problems" in broken.text()
     assert not broken.flags() & Qt.ItemFlag.ItemIsEnabled
@@ -180,3 +187,59 @@ def test_the_desk_menu_has_theme(qtbot, qapp, settings):
     qtbot.addWidget(w)
     labels = [a.text() for a in w.menu.actions()[0].menu().actions()]
     assert "&Theme…" in labels
+
+
+def labels(d):
+    return [d.list.item(i).text() for i in range(d.list.count())]
+
+
+def test_use_on_stream_sets_the_active_theme_and_not_the_desks(qtbot, qapp, settings):
+    e = FakeEngine()
+    t = DeskThemes(qapp, settings)
+    d = ThemeDialog(t, e)
+    qtbot.addWidget(d)
+    assert labels(d)[0].endswith("· on stream")
+    assert not d.on_stream.isEnabled(), "dark is already on stream"
+    d.list.setCurrentRow(3)  # broken: can't be picked
+    d.list.setCurrentRow(2)
+    assert d.on_stream.isEnabled()
+    d.on_stream.click()
+    assert ("themes.use", {"id": "midnight"}) in e.calls
+    assert labels(d)[2] == "Midnight — Aaron · on stream"
+    assert labels(d)[0] == "Dark — Castwright"
+    assert not d.on_stream.isEnabled()
+    d.reject()
+    assert t.kept_id == "dark", "the desk keeps its own theme"
+
+
+def test_the_picker_follows_the_active_theme_from_elsewhere(qtbot, qapp, settings):
+    from PySide6.QtCore import QObject, Signal
+
+    class Changes(QObject):
+        changed = Signal(str)
+
+    e = FakeEngine()
+    hub = Changes()
+    e.changed = hub.changed
+    e.state = {"active_theme": "dark"}
+    d = ThemeDialog(DeskThemes(qapp, settings), e)
+    qtbot.addWidget(d)
+    e.state["active_theme"] = "light"
+    hub.changed.emit("active_theme")
+    assert labels(d)[1] == "Light · on stream"
+    assert not labels(d)[0].endswith("on stream")
+
+
+def test_an_engine_without_an_active_theme_offers_no_on_stream_pick(qtbot, qapp, settings):
+    d = ThemeDialog(DeskThemes(qapp, settings), FakeEngine(active=None))
+    qtbot.addWidget(d)
+    d.list.setCurrentRow(2)
+    assert not d.on_stream.isEnabled()
+    assert not any("on stream" in label for label in labels(d))
+
+
+def test_offline_there_is_no_on_stream_pick(qtbot, qapp, settings):
+    d = ThemeDialog(DeskThemes(qapp, settings), None)
+    qtbot.addWidget(d)
+    d.list.setCurrentRow(1)
+    assert not d.on_stream.isEnabled()

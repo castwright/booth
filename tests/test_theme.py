@@ -3,12 +3,14 @@ from PySide6.QtGui import QFont, QPalette
 
 from castwright_desk.theme import (
     COLORS,
+    ON_STREAM,
     QtTheme,
     builtin_vars,
     parse_color,
     parse_font_stack,
     parse_length,
     pick_font,
+    token_var,
     vars_from_css,
 )
 
@@ -108,3 +110,22 @@ def test_apply_themes_the_app(qapp):
     assert qapp.palette().color(QPalette.ColorRole.Window) == t.colors["bg"]
     assert "QPushButton" in qapp.styleSheet()
     qapp.setStyleSheet("")
+
+
+def test_the_on_stream_tokens_are_known_and_the_built_ins_set_them():
+    for key in ("overlay-bg", "overlay-fg", "overlay-accent", "twitch", "youtube"):
+        assert key in COLORS
+        assert ("colors", key) in ON_STREAM
+        assert token_var("colors", key) == f"--cw-{key}"
+    assert token_var("fonts", "overlay") == "--cw-font-overlay"
+    assert token_var("fonts", "glow") is None
+    for theme_id in ("dark", "light"):
+        v = builtin_vars(theme_id)
+        assert v["--cw-twitch"] == "#9146ff"
+        assert v["--cw-font-overlay"] == v["--cw-font"]
+
+
+def test_a_theme_from_before_the_overlay_tokens_gets_them_from_its_base(qapp):
+    t = QtTheme.from_css(ENGINE_CSS)
+    assert t.colors["youtube"].name() == "#ff0000"
+    assert t.colors["overlay-bg"].alpha() < 255
