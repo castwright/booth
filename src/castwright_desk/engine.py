@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import quote
@@ -70,6 +71,12 @@ def empty_state() -> dict[str, Any]:
         # The active theme's id: the one overlays wear on stream. None until an engine that
         # has one answers.
         "active_theme": None,
+        # Sign-ins from the desk (castwright/castwright#270), by platform. `sign_in` holds the
+        # code a sign-in is waiting on (`user_code`, `verification_uri`, `expires_in`, plus
+        # `deadline`: this desk's monotonic clock, in seconds, when the code runs out).
+        # `sign_in_result` holds how the last one ended (`state`, `message`, `account`).
+        "sign_in": {},
+        "sign_in_result": {},
     }
 
 
@@ -358,6 +365,9 @@ class Engine(QObject):
             s["live"] = d.get("live")
             s["audio"] = d.get("audio")
             s["status"] = d.get("status")
+            # The engine's own word on what's waiting, whatever this desk saw before.
+            s["sign_in"] = {}
+            self._take_status_sign_ins(s["status"], whole=True)
             self._take_profiles(d.get("profiles"))
             st = d.get("stream_type")
             s["stream_type_layout"] = st.get("layout") if isinstance(st, dict) else None
@@ -389,7 +399,10 @@ class Engine(QObject):
             self.changed.emit("meters")
         elif event == "status":
             s["status"] = d
+            self._take_status_sign_ins(d)
             self.changed.emit("status")
+        elif event == "accounts":
+            self._take_sign_in(d)
         elif event == "stats":
             self._take_stats(d)
         elif event == "profile.switched":
@@ -438,6 +451,86 @@ class Engine(QObject):
                 self._fetch_events()
                 self.changed.emit("stream")
             self.changed.emit("totals")
+
+    # ---- sign-in (castwright/castwright#270) ----
+
+    def sign_in(self, platform: str, err: Err | None = None) -> None:
+        """Starts a sign-in on the engine. The code comes back in the reply and, for every
+        desk, as an ``accounts`` event; both land in ``state["sign_in"]``. The engine keeps
+        the token; the desk never sees one."""
+        self.call(
+            "accounts.sign-in",
+            {"platform": platform},
+            ok=lambda r: self._take_sign_in(r if isinstance(r, dict) else {}, platform),
+            err=err,
+        )
+
+    def cancel_sign_in(self, platform: str, err: Err | None = None) -> None:
+        """Cancels a waiting sign-in. The ``accounts`` event (``cancelled``) closes the code
+        screen on every desk; a reply saying nothing was waiting closes it here."""
+
+        def ok(r: Any) -> None:
+            nothing = isinstance(r, dict) and r.get("cancelled") is False
+            if nothing and self.state["sign_in"].pop(platform, None) is not None:
+                self.changed.emit("accounts")
+
+        self.call("accounts.cancel", {"platform": platform}, ok=ok, err=err)
+
+    @staticmethod
+    def _waiting(d: dict[str, Any]) -> dict[str, Any] | None:
+        code, uri = d.get("user_code"), d.get("verification_uri")
+        if not isinstance(code, str) or not isinstance(uri, str):
+            return None
+        left = d.get("expires_in")
+        left = left if isinstance(left, int | float) and left >= 0 else 0
+        return {
+            "user_code": code,
+            "verification_uri": uri,
+            "expires_in": left,
+            "deadline": time.monotonic() + left,
+            "message": d.get("message") or "",
+        }
+
+    def _take_sign_in(self, d: dict[str, Any], platform: str | None = None) -> None:
+        """An ``accounts`` event, or the reply to ``accounts.sign-in``."""
+        platform = d.get("platform") if isinstance(d.get("platform"), str) else platform
+        if not platform:
+            return
+        s = self.state
+        if d.get("state") == "waiting":
+            w = self._waiting(d)
+            if w is None:
+                return
+            old = s["sign_in"].get(platform)
+            if old and old["user_code"] == w["user_code"]:
+                # The same code again (a second desk asked): its clock hasn't restarted.
+                w["deadline"] = min(old["deadline"], w["deadline"])
+            s["sign_in"][platform] = w
+            s["sign_in_result"].pop(platform, None)
+        else:
+            s["sign_in"].pop(platform, None)
+            s["sign_in_result"][platform] = {
+                "state": str(d.get("state") or "error"),
+                "message": d.get("message") or "",
+                "account": d.get("account"),
+            }
+        self.changed.emit("accounts")
+
+    def _take_status_sign_ins(self, status: Any, whole: bool = False) -> None:
+        """A waiting code from ``status.platforms.<p>.sign_in``, for a desk that connected
+        mid-sign-in. Only the ``accounts`` events (and ``hello``, ``whole``) close one: a
+        ``status`` sent just before the code went out mustn't."""
+        platforms = status.get("platforms") if isinstance(status, dict) else None
+        if not isinstance(platforms, dict):
+            return
+        for platform, p in platforms.items():
+            waiting = p.get("sign_in") if isinstance(p, dict) else None
+            if isinstance(waiting, dict) and (whole or platform not in self.state["sign_in"]):
+                w = self._waiting(waiting)
+                if w is not None:
+                    self.state["sign_in"][platform] = w
+                    if not whole:
+                        self.changed.emit("accounts")
 
     def _take_active_theme(self, result: Any) -> None:
         tid = result.get("id") if isinstance(result, dict) else None
