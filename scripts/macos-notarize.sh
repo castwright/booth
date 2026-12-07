@@ -1,50 +1,67 @@
 #!/usr/bin/env bash
-# Notarize a signed .dmg with Apple, staple the ticket and check Gatekeeper
-# accepts both the image and the app inside it.
+# Have Apple notarize a signed Castwright.app or .dmg, and staple the ticket to it.
 #
+#   scripts/macos-notarize.sh build/.../Castwright.app   # zipped to submit, app stapled
 #   scripts/macos-notarize.sh dist/Castwright-0.2.0.dmg
 #
-# Authenticates with an App Store Connect API key, read from the environment
+# A release does both, app first: the image's ticket doesn't travel with an
+# app copied out of it into Applications, and without its own an app needs
+# Apple's servers on first launch (the same order as benchhud, #426 there).
+#
+# Authenticates with an App Store Connect API key from the environment
 # (docs/macos-signing.md):
 #   APPLE_API_KEY     the key's ID
-#   APPLE_API_ISSUER  the issuer ID on the same page
-#   APPLE_API_KEY_P8  the .p8 file's contents
-# The key is written to a private temporary file for notarytool and removed
-# on exit. Nothing here prints it.
+#   APPLE_API_ISSUER  the issuer ID
+#   APPLE_API_KEY_P8  the .p8 file's contents, or base64 of them
+# The key goes to a private temporary file for notarytool, removed on exit.
+# Nothing here prints it.
 set -euo pipefail
 
-dmg=${1:?usage: macos-notarize.sh DMG}
+target=${1:?usage: macos-notarize.sh APP|DMG}
+target=${target%/}
 : "${APPLE_API_KEY:?not set}" "${APPLE_API_ISSUER:?not set}" "${APPLE_API_KEY_P8:?not set}"
 
 work=$(mktemp -d)
-mnt=""
-cleanup() {
-  [ -n "$mnt" ] && hdiutil detach -quiet "$mnt" || true
-  rm -rf "$work"
-}
-trap cleanup EXIT
+trap 'rm -rf "$work"' EXIT
 
-key="$work/AuthKey_${APPLE_API_KEY}.p8"
-(umask 077 && printf '%s\n' "$APPLE_API_KEY_P8" > "$key")
+key="$work/AuthKey.p8"
+(
+  umask 077
+  case "$APPLE_API_KEY_P8" in
+    *"BEGIN PRIVATE KEY"*) printf '%s\n' "$APPLE_API_KEY_P8" > "$key" ;;
+    *) printf '%s' "$APPLE_API_KEY_P8" | tr -d ' \r\n' | base64 --decode > "$key" ;;
+  esac
+)
+grep -q "BEGIN PRIVATE KEY" "$key" || { echo "APPLE_API_KEY_P8 isn't a .p8 key"; exit 1; }
 auth=(--key "$key" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER")
 
-echo "Submitting $dmg for notarization (usually a few minutes)..."
-xcrun notarytool submit "$dmg" "${auth[@]}" --wait --timeout 1h --output-format json \
+case "$target" in
+  *.app)
+    upload="$work/$(basename "$target" .app).zip"
+    ditto -c -k --keepParent "$target" "$upload"
+    ;;
+  *.dmg) upload=$target ;;
+  *) echo "not an .app or .dmg: $target"; exit 2 ;;
+esac
+
+echo "Submitting $(basename "$target") for notarization (usually a few minutes)..."
+xcrun notarytool submit "$upload" "${auth[@]}" --wait --timeout 1h --output-format json \
   > "$work/submit.json" || true
 id=$(plutil -extract id raw "$work/submit.json" 2>/dev/null || true)
 status=$(plutil -extract status raw "$work/submit.json" 2>/dev/null || true)
 echo "Submission ${id:-?}: ${status:-no status}"
 if [ "$status" != "Accepted" ]; then
   cat "$work/submit.json" || true
-  [ -n "$id" ] && xcrun notarytool log "$id" "${auth[@]}" || true
+  if [ -n "$id" ]; then xcrun notarytool log "$id" "${auth[@]}" || true; fi
   exit 1
 fi
 
-xcrun stapler staple "$dmg"
-xcrun stapler validate "$dmg"
-spctl -a -vv -t open --context context:primary-signature "$dmg"
-
-mnt=$(hdiutil attach -nobrowse -readonly -noautoopen "$dmg" | awk -F'\t' '/\/Volumes\//{print $NF}')
-app=$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)
-spctl -a -vv -t exec "$app"
-echo "Gatekeeper accepts $dmg"
+# Right after Accepted, the ticket can take a moment to reach the CDN that
+# stapler reads, so a first staple may fail with "Record not found".
+for attempt in 1 2 3 4 5; do
+  if xcrun stapler staple "$target"; then break; fi
+  [ "$attempt" = 5 ] && exit 1
+  echo "staple failed (attempt $attempt); retrying in $((attempt * 15))s"
+  sleep $((attempt * 15))
+done
+xcrun stapler validate "$target"

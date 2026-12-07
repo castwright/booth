@@ -160,11 +160,12 @@ jobs:
             exit 1
           fi
 
-  # Signed with a Developer ID, notarized and stapled when the signing secrets
-  # are set (docs/macos-signing.md); ad-hoc signed without them, which a Mac
-  # opens with right-click, Open. Universal (arm64 + x86_64). macOS runners
-  # cost 10x Linux minutes, so this runs for releases, by hand, or on a PR
-  # labelled full-ci.
+  # Universal (arm64 + x86_64). A release or a run by hand signs it with the
+  # Developer ID and has Apple notarize and staple both the app and the .dmg
+  # (docs/macos-signing.md). A pull request, or a repo without the secrets,
+  # stays ad-hoc signed: a Mac opens that with right-click, Open. macOS
+  # runners cost 10x Linux minutes, so this runs for releases, by hand, or on
+  # a PR labelled full-ci.
   macos-app:
     name: macOS app
     if: inputs.full || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')
@@ -172,9 +173,10 @@ jobs:
     env:
       QT_QPA_PLATFORM: offscreen
       APP: build/castwright-desk/macos/app/Castwright.app
-      # Booleans as strings: a step's `if` can't read secrets directly.
-      SIGNING: ${{ secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' }}
-      NOTARIZING: ${{ secrets.APPLE_API_KEY != '' && secrets.APPLE_API_ISSUER != '' && secrets.APPLE_API_KEY_P8 != '' }}
+      # Booleans as strings: a step's `if` can't read secrets directly. Never
+      # on a pull request, so a PR's code never runs with the certificate.
+      SIGNING: ${{ github.event_name != 'pull_request' && secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' }}
+      NOTARIZING: ${{ github.event_name != 'pull_request' && secrets.APPLE_API_KEY != '' && secrets.APPLE_API_ISSUER != '' && secrets.APPLE_API_KEY_P8 != '' }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -272,6 +274,16 @@ jobs:
             echo "::warning::No Rosetta on this runner; the x86_64 slice wasn't started"
           fi
 
+      # Before the image: the app gets its own ticket, so the copy dragged
+      # into Applications opens on a Mac that's offline at first launch.
+      - name: Notarize and staple the app
+        if: env.SIGNING == 'true' && env.NOTARIZING == 'true'
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: scripts/macos-notarize.sh "$APP"
+
       - name: Package the .dmg
         env:
           IDENTITY: ${{ steps.cert.outputs.identity || '-' }}
@@ -280,7 +292,7 @@ jobs:
           python scripts/macos-dmg.py "$APP" "dist/Castwright-$version.dmg" \
             --volume-name "Castwright $version" --identity "$IDENTITY"
 
-      - name: Notarize and staple
+      - name: Notarize and staple the .dmg
         if: env.SIGNING == 'true' && env.NOTARIZING == 'true'
         env:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
@@ -288,10 +300,33 @@ jobs:
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
         run: scripts/macos-notarize.sh dist/*.dmg
 
+      # What a stranger's Mac will decide.
+      - name: Gatekeeper accepts the .dmg and the app
+        if: env.SIGNING == 'true' && env.NOTARIZING == 'true'
+        run: |
+          dmg=$(find dist -name '*.dmg' | head -1)
+          xcrun stapler validate "$dmg"
+          spctl -a -vv -t open --context context:primary-signature "$dmg" 2>&1 | tee "$RUNNER_TEMP/spctl-dmg.txt"
+          grep -q "source=Notarized Developer ID" "$RUNNER_TEMP/spctl-dmg.txt"
+          mnt=$(mktemp -d)
+          hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mnt" > /dev/null
+          app="$mnt/Castwright.app"
+          codesign --verify --deep --strict "$app"
+          spctl -a -vv -t exec "$app" 2>&1 | tee "$RUNNER_TEMP/spctl-app.txt"
+          grep -q "source=Notarized Developer ID" "$RUNNER_TEMP/spctl-app.txt"
+          # spctl asks Apple when there's no ticket, and the runner is online,
+          # so check the app carries its own, inside the image and copied out.
+          xcrun stapler validate "$app"
+          copy=$(mktemp -d)
+          ditto "$app" "$copy/Castwright.app"
+          xcrun stapler validate "$copy/Castwright.app"
+          codesign --verify --deep --strict "$copy/Castwright.app"
+          hdiutil detach -quiet "$mnt"
+
       - name: Say how it was signed
         run: |
           if [ "$SIGNING" != "true" ]; then
-            echo "::notice::Ad-hoc signed: the signing secrets aren't set (docs/macos-signing.md)"
+            echo "::notice::Ad-hoc signed: a pull request, or the signing secrets aren't set (docs/macos-signing.md)"
           elif [ "$NOTARIZING" != "true" ]; then
             echo "::warning::Signed but not notarized: the notary secrets aren't set (docs/macos-signing.md)"
           fi
