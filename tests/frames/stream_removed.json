@@ -1,0 +1,19 @@
+{
+  "source": "castwright/castwright@287a8ca, crates/castwright-api/tests/stream_events.rs, a_removed_user_leaves_the_feed_and_the_boards_but_not_the_totals: the frames an overlay socket got, in order",
+  "events": [
+    {"id": 1, "platform_id": "g-Troll-5", "at": "2026-12-06T20:00:00Z", "platform": "external", "kind": "gift", "user": {"id": "Troll", "display": "Troll"}, "amount": {"count": 5}, "message": "thanks for the stream"},
+    {"id": 2, "platform_id": "g-Pat-2", "at": "2026-12-06T20:00:01Z", "platform": "external", "kind": "gift", "user": {"id": "Pat", "display": "Pat"}, "amount": {"count": 2}, "message": "thanks for the stream"}
+  ],
+  "board_before": [
+    {"platform": "external", "display": "Troll", "count": 5},
+    {"platform": "external", "display": "Pat", "count": 2}
+  ],
+  "frames": [
+    {"event": "stream.removed", "data": {"hidden": [1], "messages": []}},
+    {"event": "stream.totals", "data": {"session": 7, "totals": {"counts": {"gift": 2}, "bits": 0, "money": {}, "usd_cents": 0, "gifts": 7, "raids": []}, "leaderboard": [{"platform": "external", "display": "Pat", "count": 2}], "all_time": [{"platform": "external", "display": "Pat", "count": 2}]}},
+    {"event": "stream.removed", "data": {"hidden": [], "messages": [2]}}
+  ],
+  "fresh_read": {"session": 7, "events": [
+    {"id": 2, "platform_id": "g-Pat-2", "at": "2026-12-06T20:00:01Z", "platform": "external", "kind": "gift", "user": {"id": "Pat", "display": "Pat"}, "amount": {"count": 2}, "message_removed": true}
+  ]}
+}

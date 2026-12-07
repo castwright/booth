@@ -129,3 +129,20 @@ def test_the_window_has_stream_totals(qtbot, settings):
     assert isinstance(w.panels["totals"], TotalsPanel)
     assert w.docks["totals"].windowTitle() == "Stream totals"
     assert make_panel("totals", settings) is not None
+
+
+def test_a_removed_user_leaves_the_leaderboard(rig, settings):
+    # The recorded frames of a moderator's removal (desk#40): the hidden user leaves the
+    # boards, and the gift total stays.
+    from test_hitlist import FRAMES
+
+    panel = rig.start(
+        TotalsPanel(settings),
+        hello(events=FRAMES["events"], leaderboard=FRAMES["board_before"]),
+    )
+    assert [t for t in gifters(panel) if t in ("Troll", "Pat")] == ["Troll", "Pat"]
+    for frame in FRAMES["frames"]:
+        rig.send(frame)
+    assert "Troll" not in gifters(panel)
+    assert "Pat" in gifters(panel)
+    assert tile_values(rig.engine.state["stream"]["totals"])["gifts"] == 7

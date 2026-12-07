@@ -95,7 +95,7 @@ class Engine(QObject):
 
     ``changed`` says what changed, so panels only redraw what they show: ``phase``, ``all``,
     ``program``, ``live``, ``preflight``, ``audio``, ``meters``, ``status``, ``profile``,
-    ``layout``, ``edited``, ``themes``, ``stream`` (stream events or their ticks),
+    ``layout``, ``edited``, ``themes``, ``stream`` (stream events, their ticks or a removal),
     ``totals`` (the stream's totals and leaderboards) or ``counts`` (viewers, subscribers and
     followers).
     """
@@ -417,6 +417,9 @@ class Engine(QObject):
                     ev["ack"] = bool(d.get("ack"))
                     self.changed.emit("stream")
                     break
+        elif event == "stream.removed":
+            if self._remove_stream_events(d):
+                self.changed.emit("stream")
         elif event == "data.changed":
             key = d.get("key")
             if isinstance(key, str) and key.split(".")[0] + ".*" in COUNT_KEYS:
@@ -425,7 +428,7 @@ class Engine(QObject):
         elif event == "stream.totals":
             if self._take_totals(d):
                 # Whatever of the new stream came before this, in case it came first.
-                self._fetch_events({})
+                self._fetch_events()
                 self.changed.emit("stream")
             self.changed.emit("totals")
 
@@ -447,20 +450,30 @@ class Engine(QObject):
         self.state["counts"] = {k: v.get("value") for k, v in values.items() if isinstance(v, dict)}
         self.changed.emit("counts")
 
-    def _add_stream_events(self, events: Any) -> bool:
-        """Adds the events the list doesn't have yet, keeping it in id order, and updates the
-        ones it has (a tick may have changed). True if anything was taken."""
+    def _add_stream_events(self, events: Any, whole: bool = False) -> bool:
+        """Adds the events the list doesn't have yet, keeping it in id order, and replaces the
+        ones it has with the engine's copy (a tick may have changed, or a moderator taken the
+        message). With ``whole``, ``events`` is everything the engine has from its first id to
+        its last (a ``hello`` or a fresh read), so an event in that range it no longer serves
+        was removed while this desk wasn't listening, and goes. True if anything was taken."""
         if not isinstance(events, list):
             return False
-        mine = self.state["stream"]["events"]
-        by_id = {e.get("id"): e for e in mine}
+        events = [e for e in events if isinstance(e, dict) and isinstance(e.get("id"), int)]
+        st = self.state["stream"]
         took = added = False
+        if whole and events:
+            ids = {e["id"] for e in events}
+            lo, hi = min(ids), max(ids)
+            kept = [e for e in st["events"] if e["id"] in ids or not lo <= e["id"] <= hi]
+            took = len(kept) != len(st["events"])
+            st["events"] = kept
+        mine = st["events"]
+        by_id = {e.get("id"): e for e in mine}
         for e in events:
-            if not isinstance(e, dict) or not isinstance(e.get("id"), int):
-                continue
             took = True
             have = by_id.get(e["id"])
             if have is not None:
+                have.clear()
                 have.update(e)
             else:
                 by_id[e["id"]] = e
@@ -469,6 +482,25 @@ class Engine(QObject):
         if added:
             mine.sort(key=lambda e: e["id"])
         return took
+
+    def _remove_stream_events(self, d: Any) -> bool:
+        """A moderator's removal (``stream.removed``): the ``hidden`` events leave the list,
+        and the ``messages`` events lose their text but stay, the way a fresh read shows them
+        (``message_removed``). True if anything here changed."""
+        if not isinstance(d, dict):
+            return False
+        hidden = {i for i in d.get("hidden") or [] if isinstance(i, int)}
+        stripped = {i for i in d.get("messages") or [] if isinstance(i, int)}
+        st = self.state["stream"]
+        before = len(st["events"])
+        st["events"] = [e for e in st["events"] if e.get("id") not in hidden]
+        changed = len(st["events"]) != before
+        for e in st["events"]:
+            if e.get("id") in stripped and not e.get("message_removed"):
+                e.pop("message", None)
+                e["message_removed"] = True
+                changed = True
+        return changed
 
     def _take_totals(self, d: dict[str, Any]) -> bool:
         """The totals and leaderboards. True when a new stream started: its hit list starts
@@ -486,8 +518,8 @@ class Engine(QObject):
 
     def _take_stream_hello(self, snap: Any) -> None:
         """``hello``'s stream events. On a reconnect to the same stream the list keeps what
-        it has, and ``stream-events.get {since}`` fills the gap the hello's last 50 may not
-        cover."""
+        it has, and a fresh ``stream-events.get`` fills the gap the hello's last 50 may not
+        cover and drops what a moderator removed meanwhile."""
         if not isinstance(snap, dict):
             self.state["stream"] = empty_stream()
             return
@@ -497,21 +529,25 @@ class Engine(QObject):
         if not same:
             st["events"] = []
         self._take_totals(snap)
-        self._add_stream_events(snap.get("events"))
-        if same and last is not None and snap.get("session") is not None:
-            self._fetch_events({"since": last})
+        live = snap.get("session") is not None
+        self._add_stream_events(snap.get("events"), whole=live)
+        if same and last is not None and live:
+            self._fetch_events()
 
-    def _fetch_events(self, params: dict[str, Any]) -> None:
+    def _fetch_events(self) -> None:
+        """The engine's newest events, up to :data:`GAP_LIMIT`, as a fresh read."""
         session = self.state["stream"]["session"]
 
         def ok(result: Any) -> None:
             st = self.state["stream"]
             if not isinstance(result, dict) or session != result.get("session"):
                 return
-            if session == st["session"] and self._add_stream_events(result.get("events")):
+            if session == st["session"] and self._add_stream_events(
+                result.get("events"), whole=True
+            ):
                 self.changed.emit("stream")
 
-        self.call("stream-events.get", {**params, "limit": GAP_LIMIT}, ok=ok)
+        self.call("stream-events.get", {"limit": GAP_LIMIT}, ok=ok)
 
     def ack_stream_event(self, event_id: int, ack: bool, err: Err | None = None) -> None:
         """Ticks an event off the hit list (or back on), here at once and then everywhere

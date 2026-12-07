@@ -146,6 +146,9 @@ def tier(t: Any) -> str:
 def who(event: dict[str, Any]) -> str:
     """The name to show for an event, as the engine's ``User::shown`` picks it."""
     u = event.get("user") or {}
+    if event.get("kind") == "hype_train" and not (u.get("display") or u.get("login")):
+        # Twitch's hype train has no one person behind it.
+        return "Hype train"
     if u.get("anonymous"):
         return "Anonymous"
     return u.get("display") or u.get("login") or "Anonymous"
@@ -187,9 +190,24 @@ def what(event: dict[str, Any]) -> str:
     if kind == "redemption":
         return "redeemed"
     if kind == "hype_train":
-        return "hype train"
+        level = a.get("level")
+        if not level:
+            return "started"
+        return f"ended at level {level}" if a.get("ended") else f"level {level}"
     if kind == "charity":
         return f"gave to charity {cash}".strip()
     if kind == "donation":
         return f"donated {cash}".strip()
     return str(kind or "")
+
+
+def hype_progress(event: dict[str, Any]) -> str:
+    """A hype train's points so far, and toward what: ``1,200 of 1,800 for level 4``, or
+    ``2,000 in all`` once it's over. Empty without the detail."""
+    a = event.get("amount") or {}
+    if event.get("kind") != "hype_train" or a.get("total") is None:
+        return ""
+    total = f"{a['total']:,}"
+    if a.get("ended") or not a.get("goal") or not a.get("level"):
+        return f"{total} points in all"
+    return f"{total} of {a['goal']:,} points for level {a['level'] + 1}"
