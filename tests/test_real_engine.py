@@ -262,7 +262,11 @@ def test_the_panels_read_switch_and_come_back(qtbot, settings, engine):
     qtbot.waitUntil(
         lambda: [r.name.text() for r in sources.rows] == ["Blue card", "Red card"], timeout=10_000
     )
-    qtbot.waitUntil(lambda: stats.values["Program"].text().endswith("fps"), timeout=10_000)
+    qtbot.waitUntil(lambda: stats.values["FPS"].text().endswith("fps"), timeout=10_000)
+    # The Stats dock's own numbers (castwright/castwright#266), and its reset.
+    qtbot.waitUntil(lambda: w.engine.state["stats"] is not None, timeout=10_000)
+    qtbot.waitUntil(lambda: stats.values["Render time"].text().endswith("ms"), timeout=10_000)
+    assert stats.reset.isVisibleTo(stats)
     # Colour cards only: nothing to mix, nowhere to send it.
     assert w.panels["mixer"].empty.isVisibleTo(w.panels["mixer"])
     assert w.panels["destinations"].empty.isVisibleTo(w.panels["destinations"])

@@ -63,6 +63,62 @@ def unit_meta(u: dict[str, Any] | None, role: str) -> str:
     return " · ".join(bits)
 
 
+# ---- stats ----
+
+#: A share of frames lost at or past this percent is bad (red); any loss under it is amber.
+BAD_PERCENT = 5.0
+
+
+def data_size(n: float | None) -> str:
+    """Bytes the way OBS's Stats dock shows them: ``812 KB``, ``45.1 MB``, ``1.23 GB``
+    (1024 to the next unit)."""
+    if n is None:
+        return "—"
+    if n < 1024 * 1024:
+        return f"{js_round(n / 1024):,} KB"
+    if n < 1024**3:
+        return f"{n / 1024**2:,.1f} MB"
+    return f"{n / 1024**3:,.2f} GB"
+
+
+def kbps(k: float | None) -> str:
+    return "—" if k is None else f"{js_round(k):,} kb/s"
+
+
+def lost(count: float | None, percent: float | None) -> str:
+    """Frames lost and their share: ``4 (0.1 %)``."""
+    if count is None:
+        return "—"
+    return f"{js_round(count):,} ({percent or 0:.1f} %)"
+
+
+def loss_level(count: float | None, percent: float | None) -> str | None:
+    """How a loss reads, as a theme colour: ``ok`` with none, ``warning`` with some,
+    ``danger`` at :data:`BAD_PERCENT` or more. None with no numbers."""
+    if count is None:
+        return None
+    if count <= 0:
+        return "ok"
+    return "danger" if (percent or 0) >= BAD_PERCENT else "warning"
+
+
+def output_level(state: str | None) -> str | None:
+    """An output's state as a colour: live is fine, coming up or stalled is amber, offline
+    is red. Stopped has none."""
+    return {"live": "ok", "starting": "warning", "stalled": "warning", "offline": "danger"}.get(
+        state or ""
+    )
+
+
+def disk_level(free_mib: float | None) -> str | None:
+    """Free space while recording: under 10 GB is amber, under 2 GB red."""
+    if free_mib is None:
+        return None
+    if free_mib < 2 * 1024:
+        return "danger"
+    return "warning" if free_mib < 10 * 1024 else "ok"
+
+
 # ---- stream events ----
 
 #: Currencies shown with a symbol; the rest as their ISO code. Zero-decimal ones show no cents.
