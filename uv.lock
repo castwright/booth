@@ -8,7 +8,7 @@ resolution-markers = [
 ]
 
 [[package]]
-name = "castwright-desk"
+name = "castwright-booth"
 source = { editable = "." }
 dependencies = [
     { name = "keyring" },

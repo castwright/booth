@@ -7,9 +7,9 @@ import pytest
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
-from castwright_desk.connection import Connection
-from castwright_desk.engine import Engine
-from castwright_desk.panels import (
+from castwright_booth.connection import Connection
+from castwright_booth.engine import Engine
+from castwright_booth.panels import (
     FACTORIES,
     HealthPanel,
     MixerPanel,
@@ -17,11 +17,11 @@ from castwright_desk.panels import (
     StatsPanel,
     make_panel,
 )
-from castwright_desk.panels import mixer as mixer_mod
-from castwright_desk.panels.base import current_theme
-from castwright_desk.panels.format import clock, db_to_pct, unit_meta, vol_db
-from castwright_desk.theme import QtTheme
-from castwright_desk.window import MainWindow
+from castwright_booth.panels import mixer as mixer_mod
+from castwright_booth.panels.base import current_theme
+from castwright_booth.panels.format import clock, db_to_pct, unit_meta, vol_db
+from castwright_booth.theme import QtTheme
+from castwright_booth.window import MainWindow
 from conftest import FakeSocket
 
 HELLO = {
@@ -400,7 +400,7 @@ def test_the_gpu_gauge_runs_hot_and_hides_without_numbers(rig):
 
 
 def test_the_stats_clock_ticks(rig, monkeypatch):
-    from castwright_desk.panels import stats as stats_mod
+    from castwright_booth.panels import stats as stats_mod
 
     panel = rig.start(StatsPanel())
     seen = []

@@ -1,4 +1,4 @@
-"""scripts/macos-sign.py signs a bundle from the inside out (desk#35).
+"""scripts/macos-sign.py signs a bundle from the inside out (booth#35).
 
 Only the planning is tested, on a fake bundle: it runs anywhere, codesign or not.
 """
@@ -82,7 +82,7 @@ def flat(groups) -> list[Path]:
 
 def test_every_piece_of_code_once_and_nothing_else(sign, app: Path):
     """Every Mach-O file on its own, .o and bundle binaries too: Apple's notary
-    service rejected a build that left them to their bundles (desk#55)."""
+    service rejected a build that left them to their bundles (booth#55)."""
     c = app.resolve() / "Contents"
     qt = c / "Resources/app_packages/PySide6/Qt/lib"
     core = qt / "QtWebEngineCore.framework"

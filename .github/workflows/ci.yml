@@ -106,17 +106,24 @@ jobs:
           uvx briefcase build   linux system --no-input
           uvx briefcase package linux system --adhoc-sign --no-input
 
-      # pyproject's cleanup_paths drops the PySide6 modules the desk doesn't
-      # use (desk#56). Fail here if anything kept links something dropped.
+      # pyproject's cleanup_paths drops the PySide6 modules the booth doesn't
+      # use (booth#56). Fail here if anything kept links something dropped.
       - name: Every bundled library is still there
         run: |
           python3 scripts/check-qt-links.py build
           du -sh "$(find build -type d -path '*app_packages/PySide6' | head -1)"
+
+      # Briefcase names the file after the app key, castwright-desk, which stays
+      # so the Debian package keeps its name. The file says booth.
+      - name: Name the .deb
+        run: |
+          for f in dist/castwright-desk_*.deb; do mv "$f" "dist/castwright-booth_${f#dist/castwright-desk_}"; done
           ls -l dist/*.deb
+          dpkg-deb -f dist/castwright-booth_*.deb Package | grep -qx castwright-desk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: castwright-desk-deb
+          name: castwright-booth-deb
           path: dist/*.deb
           if-no-files-found: error
 
@@ -132,7 +139,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: castwright-desk-deb
+          name: castwright-booth-deb
           path: dist
 
       - name: apt install the package
@@ -142,6 +149,7 @@ jobs:
 
       - name: It installed what an operator needs
         run: |
+          # The package and command keep the name from before the rename.
           dpkg -s castwright-desk | grep -E "^Status|^Version"
           test -x /usr/bin/castwright-desk
           ls /usr/share/applications/ | grep -i castwright
@@ -203,7 +211,15 @@ jobs:
           briefcase create macOS app --no-input
           briefcase build  macOS app --no-input
 
-      # Before signing: what cleanup_paths dropped (desk#56) is gone from the
+      # The bundle ID stays com.castwright.castwright-desk after the rename to
+      # booth: a new one would make macOS treat it as a different app.
+      - name: The bundle ID hasn't changed
+        run: |
+          id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")
+          echo "$id"
+          test "$id" = com.castwright.castwright-desk
+
+      # Before signing: what cleanup_paths dropped (booth#56) is gone from the
       # bundle by the end of `create`, so the signing list never names it.
       - name: Every bundled library is still there
         run: |
@@ -303,8 +319,8 @@ jobs:
         env:
           IDENTITY: ${{ steps.cert.outputs.identity || '-' }}
         run: |
-          version=$(sed -n 's/^__version__ = "\(.*\)".*/\1/p' src/castwright_desk/__init__.py)
-          python scripts/macos-dmg.py "$APP" "dist/Castwright-$version.dmg" \
+          version=$(sed -n 's/^__version__ = "\(.*\)".*/\1/p' src/castwright_booth/__init__.py)
+          python scripts/macos-dmg.py "$APP" "dist/castwright-booth-$version.dmg" \
             --volume-name "Castwright $version" --identity "$IDENTITY"
           ls -l dist/*.dmg
 
@@ -353,6 +369,6 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: castwright-desk-macos
+          name: castwright-booth-macos
           path: dist/*.dmg
           if-no-files-found: error

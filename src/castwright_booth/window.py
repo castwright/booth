@@ -1,0 +1,393 @@
+"""The booth's main window: the top bar, and the panels as docks.
+
+Every panel is a :class:`QDockWidget`, so it can be tabbed with others, split beside them,
+popped out into a window of its own, and docked back (double-click its title, or drag it).
+The arrangement is saved to the engine per profile by :class:`~.layouts.LayoutSync`.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from PySide6.QtCore import QByteArray, QEvent, QObject, QSettings, Qt, QTimer
+from PySide6.QtGui import QAction, QCloseEvent
+from PySide6.QtWidgets import (
+    QDockWidget,
+    QLabel,
+    QMainWindow,
+    QMenuBar,
+    QMessageBox,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .connect_dialog import ConnectDialog
+from .connection import Connection, ConnectionStore, SavedConnectionError
+from .editor import SceneEditor
+from .engine import Engine
+from .layouts import LAYOUT_VERSION, LayoutSync
+from .panels import PanelWidget, TotalsPanel, make_panel
+from .preview import PreviewPanel
+from .themes_ui import BoothThemes, ThemeDialog
+from .topbar import TopBar
+from .urldocks import UrlDocks, decode_state, encode_state
+
+Area = Qt.DockWidgetArea
+
+#: How long URL docks wait for the engine's layout before loading anyway (an engine that
+#: never answers shouldn't keep a chat dock blank).
+DOCK_HOLD_MS = 10_000
+
+
+@dataclass(frozen=True)
+class Panel:
+    id: str
+    title: str
+    #: Where the real panel is being built, for the placeholder.
+    issue: str
+
+
+#: The built-in panels, with the Tauri desk's ids so the two apps name them the same.
+PANELS = (
+    Panel("preview", "Program", "castwright/booth#3"),
+    Panel("editor", "Scene editor", "castwright/booth#6"),
+    Panel("scenes", "Scenes", "castwright/booth#4"),
+    Panel("mixer", "Mixer", "castwright/booth#4"),
+    Panel("destinations", "Destinations", "castwright/booth#4"),
+    Panel("sources", "Sources", "castwright/booth#4"),
+    Panel("stats", "Stats", "castwright/booth#4"),
+    Panel("hitlist", "Hit list", "castwright/booth#26"),
+    Panel("totals", "Stream totals", "castwright/booth#27"),
+    Panel("accounts", "Accounts", "castwright/booth#43"),
+)
+
+
+class SettingsStore:
+    """The local copy of each layout, in the booth's settings."""
+
+    def __init__(self, settings: QSettings) -> None:
+        self._s = settings
+
+    def get(self, key: str) -> str | None:
+        v = self._s.value(f"layouts/{key.replace('/', '|')}")
+        return v if isinstance(v, str) and v else None
+
+    def set(self, key: str, value: str) -> None:
+        self._s.setValue(f"layouts/{key.replace('/', '|')}", value)
+
+
+class MainWindow(QMainWindow):
+    def __init__(
+        self,
+        store: ConnectionStore | None = None,
+        settings: QSettings | None = None,
+        themes: BoothThemes | None = None,
+    ) -> None:
+        super().__init__()
+        self.setWindowTitle("Castwright")
+        self.setObjectName("castwright-desk")
+        self.store = store
+        self.settings = settings or QSettings()
+        self.local = SettingsStore(self.settings)
+        self.themes = themes
+        self.engine: Engine | None = None
+        self.sync: LayoutSync | None = None
+        self.editor = SceneEditor()
+        self.preview = PreviewPanel()
+
+        self.setDockOptions(
+            QMainWindow.DockOption.AllowTabbedDocks
+            | QMainWindow.DockOption.AllowNestedDocks
+            | QMainWindow.DockOption.AnimatedDocks
+            | QMainWindow.DockOption.GroupedDragging
+        )
+        self.setTabPosition(Qt.DockWidgetArea.AllDockWidgetAreas, QTabWidget.TabPosition.North)
+        # No central widget: every panel is a dock, the way the Tauri desk's are.
+        self.docks: dict[str, QDockWidget] = {}
+        self.panels: dict[str, PanelWidget] = {}
+        for p in PANELS:
+            self.docks[p.id] = self._make_dock(p)
+        # Web pages as docks (booth#5): made and dropped as layouts and the user ask.
+        self.url_docks = UrlDocks(self)
+        self.url_docks.on_new_dock = self._follow_dock
+        self.url_docks.changed.connect(self._layout_changed)
+        self._dock_hold = QTimer(self)
+        self._dock_hold.setSingleShot(True)
+        self._dock_hold.timeout.connect(self._release_docks)
+
+        self.topbar = TopBar()
+        self.topbar.connection_wanted.connect(self._connection_wanted)
+        self.menu = self._make_menu()
+        head = QWidget()
+        col = QVBoxLayout(head)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(0)
+        col.addWidget(self.menu)
+        col.addWidget(self.topbar)
+        self.setMenuWidget(head)
+
+        self.resize(1280, 800)
+        self.default_layout()
+        self._default_state = self.save_state()
+        geometry = self.settings.value("window/geometry")
+        if isinstance(geometry, QByteArray):
+            self.restoreGeometry(geometry)
+        self.installEventFilter(self)
+
+    # ---- docks ----
+
+    def _make_dock(self, p: Panel) -> QDockWidget:
+        dock = QDockWidget(p.title, self)
+        dock.setObjectName(f"panel-{p.id}")
+        dock.setFeatures(
+            QDockWidget.DockWidgetFeature.DockWidgetClosable
+            | QDockWidget.DockWidgetFeature.DockWidgetMovable
+            | QDockWidget.DockWidgetFeature.DockWidgetFloatable
+        )
+        body = make_panel(p.id, self.settings)
+        if p.id == "editor":
+            dock.setWidget(self.editor)
+        elif p.id == "preview":
+            dock.setWidget(self.preview)
+        elif body is not None:
+            self.panels[p.id] = body
+            dock.setWidget(body)
+            if isinstance(body, TotalsPanel):
+                # A goal's Overlay… opens the scene editor's picker on its bar (booth#27).
+                body.goals.open_overlay = self.show_goal_overlay
+        else:
+            dock.setWidget(self._placeholder(p))
+        self._follow_dock(dock)
+        return dock
+
+    def show_goal_overlay(self, goal_id: str) -> None:
+        """The Overlay picker on the goal bar page for ``goal_id``. Add puts it in the scene
+        open in the editor; with none open, Copy URL still works."""
+        self.editor.show_overlay(select=("goal", {"id": goal_id}))
+
+    def _follow_dock(self, dock: QDockWidget) -> None:
+        """Saves the layout when ``dock`` moves."""
+        dock.dockLocationChanged.connect(self._layout_changed)
+        dock.topLevelChanged.connect(self._layout_changed)
+        dock.visibilityChanged.connect(self._layout_changed)
+        dock.installEventFilter(self)
+
+    @staticmethod
+    def _placeholder(p: Panel) -> QLabel:
+        body = QLabel(f"{p.title}\n\nPlaceholder: the real panel is {p.issue}.")
+        body.setObjectName(f"placeholder-{p.id}")
+        body.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        body.setWordWrap(True)
+        body.setMinimumSize(120, 80)
+        return body
+
+    def default_layout(self) -> None:
+        """Program (with the scene editor in a tab behind it) gets the whole left column;
+        scenes, the mixer and health stack down the right. Sized for the bench's small
+        display (1280x800), where the editor needs the column's full height (booth#24)."""
+        d = self.docks
+        for dock in d.values():
+            self.removeDockWidget(dock)
+        for dock in d.values():
+            dock.setFloating(False)
+        self.addDockWidget(Area.LeftDockWidgetArea, d["preview"])
+        self.addDockWidget(Area.RightDockWidgetArea, d["scenes"])
+        self.splitDockWidget(d["scenes"], d["mixer"], Qt.Orientation.Vertical)
+        self.splitDockWidget(d["mixer"], d["destinations"], Qt.Orientation.Vertical)
+        self.tabifyDockWidget(d["preview"], d["editor"])
+        self.tabifyDockWidget(d["destinations"], d["sources"])
+        self.tabifyDockWidget(d["destinations"], d["stats"])
+        self.tabifyDockWidget(d["destinations"], d["hitlist"])
+        self.tabifyDockWidget(d["destinations"], d["totals"])
+        self.tabifyDockWidget(d["destinations"], d["accounts"])
+        for dock in d.values():
+            dock.show()
+        d["preview"].raise_()
+        d["destinations"].raise_()
+        for u in self.url_docks.docks.values():
+            self.removeDockWidget(u)
+            self.url_docks.place(u)
+            u.show()
+        w, h = max(self.width(), 800), max(self.height(), 500)
+        self.resizeDocks(
+            [d["preview"], d["scenes"]], [int(w * 0.62), int(w * 0.38)], Qt.Orientation.Horizontal
+        )
+        self.resizeDocks(
+            [d["scenes"], d["mixer"], d["destinations"]],
+            [int(h * 0.28), int(h * 0.36), int(h * 0.36)],
+            Qt.Orientation.Vertical,
+        )
+
+    # The Dock side of LayoutSync.
+
+    def save_state(self) -> str:
+        qt = bytes(self.saveState(LAYOUT_VERSION).toBase64().data()).decode("ascii")
+        return encode_state(qt, self.url_docks.specs())
+
+    def restore_state(self, state: str | None) -> None:
+        # The layout's URL docks first, so the Qt state has them to place. Ones that stay
+        # keep their page.
+        state, specs = decode_state(state)
+        for d in self.url_docks.keep(specs):
+            d.show()
+        if state:
+            try:
+                raw = QByteArray.fromBase64(state.encode("ascii"))
+            except UnicodeEncodeError:
+                raw = QByteArray()
+            if not raw.isEmpty() and self.restoreState(raw, LAYOUT_VERSION):
+                return
+        self.default_layout()
+
+    def _layout_changed(self, *_args) -> None:
+        if self.sync is not None:
+            self.sync.changed()
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        t = event.type()
+        # A separator dragged (the window's own mouse release) or a floating dock moved or
+        # resized: QMainWindow has no signal for either.
+        separator = t == QEvent.Type.MouseButtonRelease and obj is self
+        floating = (
+            t in (QEvent.Type.Move, QEvent.Type.Resize)
+            and isinstance(obj, QDockWidget)
+            and obj.isFloating()
+        )
+        if separator or floating:
+            self._layout_changed()
+        return super().eventFilter(obj, event)
+
+    def reset_layout(self) -> None:
+        if self.sync is not None:
+            self.sync.reset()
+        else:
+            self.default_layout()
+
+    # ---- menu ----
+
+    def _make_menu(self) -> QMenuBar:
+        bar = QMenuBar()
+        booth = bar.addMenu("&Booth")
+        engine = QAction("&Engine…", self)
+        engine.triggered.connect(lambda: self.ask_connection("Engine"))
+        booth.addAction(engine)
+        theme = QAction("&Theme…", self)
+        theme.triggered.connect(self.pick_theme)
+        booth.addAction(theme)
+        obs = QAction("&Import from OBS…", self)
+        obs.triggered.connect(self.import_from_obs)
+        booth.addAction(obs)
+        booth.addSeparator()
+        quit_ = QAction("&Quit", self)
+        quit_.setShortcut("Ctrl+Q")
+        quit_.triggered.connect(self.close)
+        booth.addAction(quit_)
+        docks = bar.addMenu("Doc&ks")
+        for p in PANELS:
+            docks.addAction(self.docks[p.id].toggleViewAction())
+        docks.addSeparator()
+        self.url_docks.attach_menu(docks)
+        reset = QAction("&Reset layout", self)
+        reset.triggered.connect(self.reset_layout)
+        docks.addAction(reset)
+        return bar
+
+    def import_from_obs(self) -> None:
+        """Import from OBS… (booth#58), over the scene editor it lands in."""
+        dock = self.docks["editor"]
+        dock.show()
+        dock.raise_()
+        if self.editor.show_obs_import() is None:
+            QMessageBox.information(
+                self, "Import from OBS", "Connect to an engine first: the import runs there."
+            )
+
+    # ---- the engine ----
+
+    def start(self, conn: Connection) -> None:
+        """Talks to ``conn`` from now on."""
+        if self.engine is not None:
+            self.engine.stop()
+            self.engine.deleteLater()
+        if self.sync is not None:
+            self.sync.dispose()
+            self.sync.deleteLater()
+        e = Engine(conn, parent=self)
+        self.engine = e
+        sync = self.sync = LayoutSync(self, e, self.local, conn.url, parent=self)
+        e.changed.connect(self._engine_changed)
+        self.topbar.set_engine(e)
+        self.preview.set_engine(e)
+        self.editor.set_engine(e)
+        for panel in self.panels.values():
+            panel.set_engine(e)
+        self.use_layouts(sync)
+        e.start()
+
+    def use_layouts(self, sync: LayoutSync) -> None:
+        """Keeps layouts with ``sync`` from now on, starting with this booth's local copy.
+        Its URL docks wait for the engine's layout before loading (booth#31)."""
+        self.sync = sync
+        sync.settled.connect(self._layout_settled)
+        self.url_docks.hold()
+        self._dock_hold.start(DOCK_HOLD_MS)
+        sync.show_local()
+
+    def _layout_settled(self) -> None:
+        if self.sender() is self.sync and self.sync is not None and self.sync.answered:
+            self._release_docks()
+
+    def _release_docks(self) -> None:
+        self._dock_hold.stop()
+        self.url_docks.release()
+
+    def _engine_changed(self, change: str) -> None:
+        e, s = self.engine, self.sync
+        if self.sender() is not e or e is None or s is None:
+            return
+        if self.themes is not None and change in ("all", "themes"):
+            self.themes.refresh(e)
+        if change in ("all", "profile"):
+            s.load(e.state["profile"])
+        elif change == "layout":
+            s.changed_elsewhere(e.state["layout_changed"])
+
+    def pick_theme(self) -> None:
+        if self.themes is None:
+            return
+        ThemeDialog(self.themes, self.engine, self).exec()
+
+    def _connection_wanted(self) -> None:
+        e = self.engine
+        if e is not None and e.phase == "unauthorized":
+            self.ask_connection("That token didn't work")
+        else:
+            self.ask_connection("Engine")
+
+    def ask_connection(self, heading: str) -> None:
+        current = self.engine.conn if self.engine else None
+        dialog = ConnectDialog(heading, current, self)
+        if dialog.exec() != ConnectDialog.DialogCode.Accepted or not dialog.result_connection:
+            return
+        c = dialog.result_connection
+        self.start(c)
+        if self.store is not None:
+            # Connect even if it can't be kept (a locked keyring, say): it's asked again next time.
+            try:
+                self.store.save(c)
+            except SavedConnectionError as err:
+                QMessageBox.warning(
+                    self, "Engine", f"Connected, but couldn't save the engine for next time: {err}"
+                )
+
+    # ---- closing ----
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self.sync is not None:
+            self.sync.save()
+        self.settings.setValue("window/geometry", self.saveGeometry())
+        self.url_docks.unload_all()
+        if self.engine is not None:
+            self.engine.stop()
+        super().closeEvent(event)

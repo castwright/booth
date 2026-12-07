@@ -10,7 +10,7 @@ on first launch). So does a repo without the secrets.
 What the job does with a certificate:
 
 1. `briefcase build` makes a universal (arm64 + x86_64) `Castwright.app`.
-   `briefcase create` has already removed the PySide6 modules the desk
+   `briefcase create` has already removed the PySide6 modules the booth
    doesn't use (`cleanup_paths` in `pyproject.toml`), so they never reach the
    signing list. `scripts/check-qt-links.py` then fails the job if anything
    left links something removed.
@@ -42,7 +42,7 @@ warning in the run. Gatekeeper still refuses that one, so set all five.
 
 ## The secrets
 
-Repository secrets on castwright/desk (Settings › Secrets and variables ›
+Repository secrets on castwright/booth (Settings › Secrets and variables ›
 Actions), set from the 1Password item **Apple Developer ID signing** in the
 **Private** vault. Releases pick them up through `secrets: inherit` in
 `release-please.yml` and `release-assets.yml`. IamMrCupp/benchhud and
@@ -63,7 +63,7 @@ no Team ID secret is needed.
 An API key instead of an Apple ID and app-specific password: it isn't tied to
 a person's login or 2FA, and it can be revoked on its own. To rotate a
 secret, set it again from the 1Password item with `gh secret set NAME -R
-castwright/desk`, reading the value from stdin so it never hits the terminal.
+castwright/booth`, reading the value from stdin so it never hits the terminal.
 
 ## Checking it works
 
@@ -71,7 +71,7 @@ A full CI run by hand builds a signed, notarized `.dmg` as a workflow artifact
 without touching any release. `--ref` can be a branch, to try a change first:
 
 ```bash
-gh workflow run ci.yml -R castwright/desk --ref main
+gh workflow run ci.yml -R castwright/booth --ref main
 ```
 
 The `Gatekeeper accepts the .dmg and the app` step prints `spctl`'s verdicts.
@@ -129,13 +129,13 @@ op run -- scripts/macos-notarize.sh build/castwright-desk/macos/app/Castwright.a
 Build the `.dmg` around the stapled app:
 
 ```bash
-uvx --from briefcase python scripts/macos-dmg.py build/castwright-desk/macos/app/Castwright.app dist/Castwright-local.dmg --volume-name "Castwright local" --identity <SHA-1>
+uvx --from briefcase python scripts/macos-dmg.py build/castwright-desk/macos/app/Castwright.app dist/castwright-booth-local.dmg --volume-name "Castwright local" --identity <SHA-1>
 ```
 
 Then notarize the image:
 
 ```bash
-op run -- scripts/macos-notarize.sh dist/Castwright-local.dmg
+op run -- scripts/macos-notarize.sh dist/castwright-booth-local.dmg
 ```
 
 `--dry-run` on `macos-sign.py` prints the signing order and signs nothing.

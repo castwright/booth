@@ -89,7 +89,7 @@ def keyring_fake():
 
 class ShmWriter:
     """A stand-in for the engine's frame-file writer (castwright_api::shm): the same header
-    and two slots, written the same way, so the desk's reader is tested against the format
+    and two slots, written the same way, so the booth's reader is tested against the format
     rather than against itself."""
 
     def __init__(self, path, width: int, height: int) -> None:

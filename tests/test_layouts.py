@@ -2,8 +2,8 @@
 
 from PySide6.QtCore import Qt
 
-from castwright_desk.layouts import LAYOUT_VERSION, QT_KEY, LayoutSync, qt_state, with_qt_state
-from castwright_desk.window import MainWindow, SettingsStore
+from castwright_booth.layouts import LAYOUT_VERSION, QT_KEY, LayoutSync, qt_state, with_qt_state
+from castwright_booth.window import MainWindow, SettingsStore
 
 DOCKVIEW = {"grid": {"root": {}}, "panels": {"preview": {}}, "activeGroup": "1"}
 
@@ -125,7 +125,7 @@ def test_nothing_moved_means_nothing_saved(qtbot, owner):
 
 
 def test_showing_a_layout_doesnt_save_it_back(qtbot, owner):
-    """A restore that settles differently on this screen mustn't be written back, or two desks
+    """A restore that settles differently on this screen mustn't be written back, or two booths
     of different sizes would bounce a layout between them."""
     sync, dock, remote, _ = make_sync(owner)
     remote.docs["show"] = with_qt_state(None, "S1")
@@ -137,7 +137,7 @@ def test_showing_a_layout_doesnt_save_it_back(qtbot, owner):
     assert remote.puts == []
 
 
-def test_it_follows_a_layout_changed_on_another_desk(qtbot, owner):
+def test_it_follows_a_layout_changed_on_another_booth(qtbot, owner):
     sync, dock, remote, local = make_sync(owner)
     remote.docs["show"] = with_qt_state(DOCKVIEW, "S1")
     sync.load("show")
@@ -243,7 +243,7 @@ def test_the_default_layout_tabs_and_splits(qtbot, settings):
 
 
 def test_the_default_layout_gives_program_and_the_editor_the_whole_left_column(qtbot, settings):
-    # The bench's small display (desk#24): the editor needs the column's full height.
+    # The bench's small display (booth#24): the editor needs the column's full height.
     w = MainWindow(settings=settings)
     qtbot.addWidget(w)
     w.resize(1280, 800)

@@ -1,6 +1,6 @@
-# Contributing to the Castwright desk
+# Contributing to the Castwright booth
 
-The desk is the control app for the [Castwright](https://github.com/castwright/castwright) engine. It talks to the engine only over its API, so engine changes go in that repo.
+The booth is the control app for the [Castwright](https://github.com/castwright/castwright) engine. It talks to the engine only over its API, so engine changes go in that repo.
 
 ## Ground rules
 

@@ -6,10 +6,10 @@ import time
 import pytest
 from PySide6.QtCore import Qt
 
-from castwright_desk import topbar as topbar_mod
-from castwright_desk.connection import Connection
-from castwright_desk.engine import Engine
-from castwright_desk.topbar import TopBar, clock
+from castwright_booth import topbar as topbar_mod
+from castwright_booth.connection import Connection
+from castwright_booth.engine import Engine
+from castwright_booth.topbar import TopBar, clock
 from conftest import FakeSocket
 
 

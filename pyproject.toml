@@ -1,5 +1,5 @@
 [project]
-name = "castwright-desk"
+name = "castwright-booth"
 dynamic = ["version"]
 description = "The native desktop control app for the Castwright broadcast engine."
 readme = "README.md"
@@ -11,17 +11,20 @@ keywords = ["streaming", "broadcast", "obs", "qt"]
 
 dependencies = [
     "PySide6>=6.8",
-    # Tokens for each engine the desk connects to, in the system keyring
-    # (the same "castwright-desk" entries the Tauri desk used).
+    # Tokens for each engine the booth connects to, in the system keyring.
+    # The service stays "castwright-desk": the entries the Tauri desk used and
+    # every booth saved before the rename.
     "keyring>=25",
 ]
 
 [project.urls]
-Homepage = "https://github.com/castwright/desk"
-Issues = "https://github.com/castwright/desk/issues"
+Homepage = "https://github.com/castwright/booth"
+Issues = "https://github.com/castwright/booth/issues"
 
 [project.scripts]
-castwright-desk = "castwright_desk.app:main"
+castwright-booth = "castwright_booth.app:main"
+# The old name, for scripts and launchers written before the rename.
+castwright-desk = "castwright_booth.app:main"
 
 [dependency-groups]
 dev = [
@@ -35,31 +38,37 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.version]
-path = "src/castwright_desk/__init__.py"
+path = "src/castwright_booth/__init__.py"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/castwright_desk"]
+packages = ["src/castwright_booth"]
 
-# Installable builds (castwright/desk#9), the same way benchhud is packaged.
+# Installable builds (castwright/booth#9), the same way benchhud is packaged.
 # Name, version, description, licence and dependencies come from [project]
 # above; Briefcase reads PEP 621, so this only holds what a bundle adds.
 [tool.briefcase]
-project_name = "Castwright desk"
+project_name = "Castwright booth"
 bundle = "com.castwright"
 
+# The app key stays castwright-desk after the rename:
+# Briefcase builds the bundle ID (com.castwright.castwright-desk), the Debian
+# package name, /usr/bin/castwright-desk and the desktop file from it. Changing
+# it would make macOS see a new app and apt a second package.
 [tool.briefcase.app.castwright-desk]
 formal_name = "Castwright"
 description = "Control app for the Castwright broadcast engine."
 # Debian packages require one; shown by apt show and software centres.
-long_description = """Castwright desk is the control room for the Castwright broadcast engine.
+long_description = """Castwright booth is the control room for the Castwright broadcast engine.
 It switches scenes, mixes audio, edits scenes live, shows the program and
 docks chat and alerts beside it. It controls an engine over its API and
 runs no media itself."""
-sources = ["src/castwright_desk"]
-icon = "packaging/icons/castwright-desk"
-# PySide6 ships every Qt module; the desk imports QtCore, QtGui, QtWidgets,
+# castwright_desk is a two-line shim that starts castwright_booth: Briefcase
+# runs the module named after the app key.
+sources = ["src/castwright_booth", "src/castwright_desk"]
+icon = "packaging/icons/castwright-booth"
+# PySide6 ships every Qt module; the booth imports QtCore, QtGui, QtWidgets,
 # QtNetwork, QtWebSockets, QtMultimedia, QtQuickWidgets and QtWebEngine, and
-# its QML uses QtQuick and QtMultimedia (castwright/desk#56). Qt WebEngine
+# its QML uses QtQuick and QtMultimedia (castwright/booth#56). Qt WebEngine
 # links QtWebChannel, QtPositioning, QtQuick, QtQml* and QtOpenGL, so those stay.
 # Briefcase removes these at the end of `create`, before the build, and before
 # scripts/macos-sign.py signs what's left. The globs cover the macOS frameworks
@@ -156,7 +165,7 @@ cleanup_paths = [
     "**/app_packages/PySide6/Qt/lib/*Qt*WebEngineQuick*",
     "**/app_packages/PySide6/Qt/lib/*Qt*WebView*",
     "**/app_packages/PySide6/Qt/lib/*Qt*Xml*",
-    # QML modules: the desk's QML imports only QtQuick and QtMultimedia.
+    # QML modules: the booth's QML imports only QtQuick and QtMultimedia.
     "**/app_packages/PySide6/Qt/qml/Qt",
     "**/app_packages/PySide6/Qt/qml/Qt3D",
     "**/app_packages/PySide6/Qt/qml/Qt5Compat",
@@ -252,7 +261,7 @@ cleanup_paths = [
 ]
 
 [tool.briefcase.app.castwright-desk.macOS]
-# arm64 + x86_64, for Intel Macs at venues (desk#35). PySide6 ships universal2
+# arm64 + x86_64, for Intel Macs at venues (booth#35). PySide6 ships universal2
 # wheels, so this only costs size.
 universal_build = true
 # PySide6 6.8+ only publishes macosx_13_0 wheels.
@@ -260,7 +269,7 @@ min_os_version = "13.0"
 requires = ["std-nslog~=1.0.3"]
 # Briefcase copies license-files only into a .pkg, so put both in the bundle.
 sources = ["LICENSE", "NOTICES"]
-# URL docks (desk#5) draw in Qt WebEngine, and Chromium's V8 needs JIT pages
+# URL docks (booth#5) draw in Qt WebEngine, and Chromium's V8 needs JIT pages
 # under the hardened runtime.
 entitlement."com.apple.security.cs.allow-jit" = true
 
@@ -301,7 +310,7 @@ system_runtime_requires = [
     "libgbm1",
     "libdrm2",
     "libasound2t64",
-    # Qt Multimedia, for the program preview's VideoOutput (desk#3). It links libva and
+    # Qt Multimedia, for the program preview's VideoOutput (booth#3). It links libva and
     # PulseAudio even though the preview decodes nothing and plays no sound.
     "libva2",
     "libva-drm2",

@@ -1,4 +1,4 @@
-"""The hit list (desk#26) and the engine's stream-event state, against a fake engine."""
+"""The hit list (booth#26) and the engine's stream-event state, against a fake engine."""
 
 import json
 from pathlib import Path
@@ -8,10 +8,10 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QStyleOptionViewItem
 
-from castwright_desk.panels import HitListPanel, make_panel
-from castwright_desk.panels.format import hype_progress, money, tier, what, who
-from castwright_desk.panels.hitlist import EVENT_ROLE, MESSAGE_REMOVED, RowDelegate, at_local
-from castwright_desk.window import MainWindow
+from castwright_booth.panels import HitListPanel, make_panel
+from castwright_booth.panels.format import hype_progress, money, tier, what, who
+from castwright_booth.panels.hitlist import EVENT_ROLE, MESSAGE_REMOVED, RowDelegate, at_local
+from castwright_booth.window import MainWindow
 from test_panels import HELLO, Rig
 
 AT = "2026-12-06T20:15:00Z"
@@ -254,7 +254,7 @@ def test_clicks_land_on_rows(panel):
     assert [e["id"] for e in seen] == [1]
 
 
-# ---- moderators' removals (desk#40) ----
+# ---- moderators' removals (booth#40) ----
 
 FRAMES = json.loads((Path(__file__).parent / "frames" / "stream_removed.json").read_text())
 
@@ -329,7 +329,7 @@ def test_a_removal_that_misses_redraws_nothing(rig, panel):
     assert len(names(panel)) == 4
 
 
-# ---- hype trains (desk#44) ----
+# ---- hype trains (booth#44) ----
 
 
 def train(id, level, total, goal=None, ended=False, platform="twitch", **kw):
@@ -377,7 +377,7 @@ def test_a_hype_train_begins_and_ends_on_one_row(rig, settings):
     assert row_text(panel, 1) == "Hype train ended at level 4, not thanked yet"
     assert panel.list.item(1).toolTip() == "Hype train ended at level 4\n2,000 points in all"
     assert panel.count.text() == "3 to thank"
-    # Ticking it ticks both events, so other desks agree.
+    # Ticking it ticks both events, so other booths agree.
     click(panel, 1)
     acks = [c["params"] for c in rig.calls("stream-events.ack")]
     assert acks == [{"id": 2, "ack": True}, {"id": 4, "ack": True}]
@@ -392,7 +392,7 @@ def test_a_hype_train_end_without_its_start_gets_its_own_row(rig, settings):
         HitListPanel(settings),
         hello(events=[train(1, 2, 500, 900, platform="youtube"), train(2, 4, 2000, ended=True)]),
     )
-    # The start was on another platform (or was before the desk's window): two rows.
+    # The start was on another platform (or was before the booth's window): two rows.
     assert [row_text(panel, i) for i in range(2)] == [
         "Hype train ended at level 4, not thanked yet",
         "Hype train level 2, not thanked yet",
@@ -412,7 +412,7 @@ def names_or_kinds(panel):
     return out
 
 
-# ---- the alert queue (desk#45), from frames a real engine sent ----
+# ---- the alert queue (booth#45), from frames a real engine sent ----
 
 ALERTS = json.loads((Path(__file__).parent / "frames" / "alerts.json").read_text())
 
@@ -466,7 +466,7 @@ def test_paused_alerts_say_so_clearly(rig, settings):
     assert panel.pause.text() == "Resume"
     assert "font-weight: bold" in panel.alert_strip.styleSheet()
     panel.grab()
-    # Every desk hears the same event, so a pause from the tablet shows here too.
+    # Every booth hears the same event, so a pause from the tablet shows here too.
     rig.send({"event": "stream.alerts", "data": {"paused": False, "queued": 0, "current": None}})
     assert panel.pause.text() == "Pause"
     assert "font-weight" not in panel.alert_strip.styleSheet()
@@ -548,7 +548,7 @@ def test_alert_controls_wait_for_the_engine(rig, settings):
     assert not panel.list.row_menu(panel.list.item(0)).actions()[1].isEnabled()
 
 
-# ---- gift recipients (desk#44), from frames a real engine sent ----
+# ---- gift recipients (booth#44), from frames a real engine sent ----
 
 LINKED = json.loads((Path(__file__).parent / "frames" / "gift_recipients.json").read_text())
 GIFT_ROW = "Gifter gifted 5 memberships, To Early, alice and bob (3 of 5 arrived), not thanked yet"
@@ -559,7 +559,7 @@ def rows(panel):
 
 
 def test_recipient_lines():
-    from castwright_desk.panels.hitlist import recipients_line, recipients_tip
+    from castwright_booth.panels.hitlist import recipients_line, recipients_tip
 
     gift = {"kind": "gift", "amount": {"count": 2}}
     assert recipients_line(gift) == ""
@@ -627,7 +627,7 @@ def test_a_hidden_gifter_leaves_its_recipients_as_rows(rig, settings):
     assert rig.engine.state["stream"]["events"] == live
 
 
-def test_a_link_to_a_gift_this_desk_doesnt_have_keeps_the_row(rig, settings):
+def test_a_link_to_a_gift_this_booth_doesnt_have_keeps_the_row(rig, settings):
     panel = rig.start(HitListPanel(settings), hello(events=[ev(1, "follow", name="ada")]))
     rig.send({"event": "stream.event", "data": ev(9, "sub", name="sol", gifted=True, gift_of=3)})
     assert names(panel) == ["sol", "ada"]

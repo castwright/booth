@@ -1,13 +1,13 @@
-"""Goals on the totals panel (desk#27), against a fake engine speaking castwright#224's wire
+"""Goals on the totals panel (booth#27), against a fake engine speaking castwright#224's wire
 format: setting them, live progress, reset and delete."""
 
 import json
 
 import pytest
 
-from castwright_desk.panels import TotalsPanel
-from castwright_desk.panels.goals import amount, goal_title, progress_text
-from castwright_desk.window import MainWindow
+from castwright_booth.panels import TotalsPanel
+from castwright_booth.panels.goals import amount, goal_title, progress_text
+from castwright_booth.window import MainWindow
 from test_hitlist import hello
 from test_panels import Rig
 
@@ -113,11 +113,11 @@ def test_progress_follows_the_goals_event(rig, section):
     rig.send({"event": "goals", "data": payload(dict(SUBS, progress=75), TIPS)})
     assert section.rows["goal-1"].bar.value() == 1000
     assert "(150%)" in section.rows["goal-1"].bar.format()
-    # A goal made on another desk shows up; none of this polls.
+    # A goal made on another booth shows up; none of this polls.
     rig.send({"event": "goals", "data": payload(SUBS, TIPS, CUSTOM)})
     assert list(section.rows) == ["goal-1", "tips", "goal-3"]
     assert rig.calls("goals.get") == []
-    # Test events are for the overlays; the desk ignores them.
+    # Test events are for the overlays; the booth ignores them.
     rig.send({"event": "goals.test", "data": {"event": {}, "add": {"goal-1": 5}}})
     assert section.rows["goal-1"].bar.format() == "21 / 50 points (42%)"
 
@@ -145,7 +145,7 @@ def test_a_new_support_goal_takes_dollars_and_sends_cents(rig, section):
     assert list(section.rows) == ["goal-1", "tips", "goal-4"]
     assert section.rows["goal-4"].bar.format() == "$0.00 / $250.50 (0%)"
     assert not f.isVisibleTo(section)
-    # Then the event, the same for every desk.
+    # Then the event, the same for every booth.
     rig.send({"event": "goals", "data": payload(SUBS, TIPS, made)})
     assert list(section.rows) == ["goal-1", "tips", "goal-4"]
 
@@ -157,7 +157,7 @@ def test_a_custom_goal_sends_its_kinds_and_weights(rig, section):
     assert f.custom.isVisibleTo(section)
     assert "hype_train" not in f.kind_on
     f.target.setValue(1000)
-    # No kind ticked: the desk says so before asking the engine.
+    # No kind ticked: the booth says so before asking the engine.
     f.save.click()
     assert rig.calls("goals.set") == []
     assert "at least one kind" in f.error.text()

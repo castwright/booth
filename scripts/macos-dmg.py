@@ -18,7 +18,7 @@ from pathlib import Path
 
 import dmgbuild
 
-ICON = Path(__file__).resolve().parent.parent / "packaging" / "icons" / "castwright-desk.icns"
+ICON = Path(__file__).resolve().parent.parent / "packaging" / "icons" / "castwright-booth.icns"
 
 
 def main(argv: list[str] | None = None) -> int:
