@@ -66,6 +66,10 @@ def empty_state() -> dict[str, Any]:
         "stream_type_layout": None,
         # Stream events (Phase 2d): this stream's events, oldest first, and its totals.
         "stream": empty_stream(),
+        # The alert queue (castwright/castwright#278): `paused`, `queued` and the alert on
+        # screen (`current`, or None). The same for every client. None until an engine that
+        # has one answers.
+        "alerts": None,
         # Those counts by key (`viewers.twitch`: 123), from `data.watch`.
         "counts": {},
         # The active theme's id: the one overlays wear on stream. None until an engine that
@@ -107,7 +111,8 @@ class Engine(QObject):
     ``program``, ``live``, ``preflight``, ``audio``, ``meters``, ``status``, ``profile``,
     ``layout``, ``edited``, ``themes``, ``stream`` (stream events, their ticks or a removal),
     ``totals`` (the stream's totals and leaderboards), ``counts`` (viewers, subscribers and
-    followers) or ``active_theme`` (the theme overlays wear on stream).
+    followers), ``alerts`` (the alert queue) or ``active_theme`` (the theme overlays wear on
+    stream).
     """
 
     changed = Signal(str)
@@ -375,6 +380,8 @@ class Engine(QObject):
             st = d.get("stream_type")
             s["stream_type_layout"] = st.get("layout") if isinstance(st, dict) else None
             self._take_stream_hello(d.get("stream_events"))
+            se = d.get("stream_events")
+            self._take_alerts(se.get("alerts") if isinstance(se, dict) else None, emit=False)
             # This connection hears about the counts from now on; the reply has them as now.
             self.call("data.watch", {"keys": list(COUNT_KEYS)}, ok=self._take_counts)
             # Older engines have no stats: they answer with an error, and `stats` stays None.
@@ -446,6 +453,8 @@ class Engine(QObject):
         elif event == "stream.linked":
             if self._link_recipients(d):
                 self.changed.emit("stream")
+        elif event == "stream.alerts":
+            self._take_alerts(d)
         elif event == "data.changed":
             key = d.get("key")
             if isinstance(key, str) and key.split(".")[0] + ".*" in COUNT_KEYS:
@@ -637,6 +646,28 @@ class Engine(QObject):
                 e["gift_of"] = d["gift"]
                 changed = True
         return changed
+
+    # ---- the alert queue (castwright/castwright#278) ----
+
+    def _take_alerts(self, d: Any, emit: bool = True) -> None:
+        """The queue's state, from ``hello``, a ``stream.alerts`` event or a reply."""
+        self.state["alerts"] = d if isinstance(d, dict) else None
+        if emit:
+            self.changed.emit("alerts")
+
+    def alerts(self, pause: bool | None = None, skip: bool = False, err: Err | None = None) -> None:
+        """Holds or lets go of the alert queue, or ends the alert on screen, for every
+        client. The reply is the new state; the event that follows says the same."""
+        params: dict[str, Any] = {}
+        if pause is not None:
+            params["pause"] = pause
+        if skip:
+            params["skip"] = True
+        self.call("stream-events.alerts", params, ok=self._take_alerts, err=err)
+
+    def replay_alert(self, event_id: int, err: Err | None = None) -> None:
+        """Plays a hit list event's alert again. The engine never records or counts it."""
+        self.call("stream-events.replay", {"id": event_id}, ok=self._take_alerts, err=err)
 
     def _take_totals(self, d: dict[str, Any]) -> bool:
         """The totals and leaderboards. True when a new stream started: its hit list starts
