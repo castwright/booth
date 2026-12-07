@@ -335,9 +335,10 @@ QPushButton:hover, QToolButton:hover, QComboBox:hover {{ background: {q("control
 QPushButton:disabled, QToolButton:disabled {{ color: {q("muted")}; }}
 QPushButton:checked, QToolButton:checked {{ background: {q("accent-soft")};
   border-color: {q("accent")}; }}
-QPushButton[cwRole="accent"] {{ background: {q("accent-soft")}; border-color: {q("accent")}; }}
-QPushButton[cwRole="danger"] {{ background: {q("danger-soft")}; border-color: {q("danger")};
-  color: {q("danger")}; }}
+QPushButton[cwRole="accent"], QToolButton[cwRole="accent"] {{ background: {q("accent-soft")};
+  border-color: {q("accent")}; }}
+QPushButton[cwRole="danger"], QToolButton[cwRole="danger"] {{ background: {q("danger-soft")};
+  border-color: {q("danger")}; color: {q("danger")}; }}
 QPushButton[cwRole="live"] {{ background: {q("live")}; border-color: {q("live-deep")};
   color: {q("on-live")}; font-weight: bold; }}
 QPushButton[cwRole="live"]:hover {{ background: {q("live-deep")}; }}

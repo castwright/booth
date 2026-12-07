@@ -1,6 +1,6 @@
 """A stand-in for the engine's editor, for the scene editor's tests: it answers
-``edit.config``, ``edit.apply``, ``edit.undo``, ``edit.redo``, ``filters.list`` and the OBS
-import (see :mod:`fake_obs_import`) over a
+``edit.config``, ``edit.apply``, ``edit.undo``, ``edit.redo``, ``filters.list``, the OBS
+import (see :mod:`fake_obs_import`) and ``scene.still`` (see :mod:`fake_stills`) over a
 :class:`FakeSocket`, applies the ops the way ``castwright_core::edit`` does, keeps an undo
 history, and sends ``scene.edited`` after each change."""
 
@@ -14,6 +14,7 @@ from PySide6.QtCore import QObject, QTimer
 
 from conftest import FakeSocket
 from fake_obs_import import ObsImports, Refused
+from fake_stills import FakeStills
 
 AUDIO_DEVICES = [
     {
@@ -142,6 +143,8 @@ class EditorSocket(FakeSocket):
         self.no_devices = False
         #: The OBS import (castwright#282).
         self.obs = ObsImports()
+        #: Scene stills (castwright#291); a scene just imported shows its sources starting.
+        self.stills = FakeStills(self)
         #: Calls sent and not answered yet.
         self.pending = 0
 
@@ -163,10 +166,12 @@ class EditorSocket(FakeSocket):
         QTimer.singleShot(0, self, lambda: self._answer_one(m))
         return n
 
-    def _reply(self, call_id: int, result: Any = None, error: str | None = None) -> None:
+    def _reply(
+        self, call_id: int, result: Any = None, error: str | None = None, code: int | None = None
+    ) -> None:
         msg: dict[str, Any] = {"id": call_id}
         if error is not None:
-            msg["error"] = {"message": error}
+            msg["error"] = {"message": error} if code is None else {"code": code, "message": error}
         else:
             msg["result"] = result
         self.engine.on_message(msg)
@@ -219,6 +224,19 @@ class EditorSocket(FakeSocket):
                 self._reply(cid, error="no method `audio.devices`")
             else:
                 self._reply(cid, {"devices": AUDIO_DEVICES})
+        elif method == "scene.still":
+            self.stills.scenes = {
+                s["id"]: [it["source"] for it in s.get("items", []) if "source" in it]
+                for s in self.cfg["scenes"]
+            }
+
+            def answered(result: Any, error: dict[str, Any] | None) -> None:
+                if error is None:
+                    self._reply(cid, result)
+                else:
+                    self._reply(cid, error=error["message"], code=error["code"])
+
+            self.stills.answer(params, answered)
         elif method.startswith("import.obs."):
             self._import(cid, method, params)
         elif method == "catalog.get":
@@ -243,6 +261,8 @@ class EditorSocket(FakeSocket):
                 self.undo.append(copy.deepcopy(self.cfg))
                 self.redo.clear()
                 self.cfg = new
+                for sid in answer["scenes"]["add"] + answer["scenes"]["replace"]:
+                    self.stills.start(sid)
                 self._changed(cid, answer)
                 self.engine.on_message(
                     {
