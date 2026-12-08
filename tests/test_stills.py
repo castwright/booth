@@ -16,6 +16,7 @@ from castwright_booth.engine import CallError, Engine
 from castwright_booth.panels import ScenesPanel
 from castwright_booth.panels import stills as stills_mod
 from castwright_booth.panels.base import color
+from castwright_booth.panels.scenes import THUMB
 from castwright_booth.panels.stills import (
     NEEDS_FULL_TOKEN,
     TOO_OLD,
@@ -309,13 +310,58 @@ def test_the_scene_list_shows_a_thumbnail_for_every_scene(rig, scenes):
     rig.wait_all(scenes.feed)
     rig.qtbot.waitUntil(lambda: all(b.still is not None for b in scenes.buttons.values()))
     for sid, b in scenes.buttons.items():
-        assert b.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextUnderIcon, sid
-        assert not b.icon().isNull()
+        assert b.thumb.isVisibleTo(b), sid
+        assert b.thumb.pixmap() is not None and not b.thumb.pixmap().isNull()
     # On program or not, every scene has its own.
     assert sorted(rig.stills.asked_for()) == sorted(SCENES)
-    assert scenes.buttons["cam"].text() == "PGM\nCam"
+    assert scenes.buttons["cam"].shown_name() == "PGM Cam"
     assert scenes.buttons["cam"].property("cwRole") == "danger"
     assert not scenes.thumbs_note.isVisible()
+
+
+def test_every_scene_button_shows_its_name_under_its_thumbnail(rig, scenes):
+    rig.wait_all(scenes.feed)
+    rig.qtbot.waitUntil(lambda: all(b.still is not None for b in scenes.buttons.values()))
+    rig.qtbot.wait(50)
+    for sid, b in scenes.buttons.items():
+        fm = b.name.fontMetrics()
+        # Tall enough for the thumbnail and a whole line of text, and laid out at that height.
+        assert b.sizeHint().height() >= THUMB.height() + fm.height(), sid
+        assert b.height() == b.sizeHint().height(), sid
+        assert sid.title() in b.shown_name()
+        assert b.name.isVisibleTo(b)
+        name = b.name.geometry()
+        assert name.top() >= b.thumb.geometry().bottom(), sid
+        assert name.bottom() < b.height(), sid
+        assert name.height() >= fm.height(), sid
+    # The program scene says so beside its name, and only it.
+    assert scenes.buttons["cam"].shown_name() == "PGM Cam"
+    assert scenes.buttons["cam"].tag.isVisibleTo(scenes.buttons["cam"])
+    assert not scenes.buttons["brb"].tag.isVisibleTo(scenes.buttons["brb"])
+    assert scenes.buttons["cam"].accessibleName() == "Cam, on program"
+
+
+def test_a_long_scene_name_is_elided_not_clipped(rig, qtbot, settings):
+    long = "Gameplay with the full-screen capture and the chat box"
+    hello = json.loads(json.dumps(HELLO))
+    hello["catalog"]["scenes"][1]["name"] = long
+    panel = ScenesPanel(settings)
+    qtbot.addWidget(panel)
+    panel.resize(420, 400)
+    panel.show()
+    panel.set_engine(rig.engine)
+    rig.hello(hello)
+    b = panel.buttons["brb"]
+    qtbot.waitUntil(lambda: b.name.full == long)
+    qtbot.wait(50)
+    shown = b.shown_name()
+    assert shown != long and shown.endswith("\N{HORIZONTAL ELLIPSIS}")
+    assert long.startswith(shown[:-1])
+    assert b.name.fontMetrics().horizontalAdvance(shown) <= b.name.width()
+    assert b.toolTip() == f"Switch to {long}"
+    # Wider, more of it shows.
+    panel.resize(1200, 400)
+    qtbot.waitUntil(lambda: len(b.shown_name()) > len(shown))
 
 
 def test_the_scene_list_badges_a_scene_whose_sources_arent_live(rig, scenes):
@@ -332,7 +378,7 @@ def test_the_scene_list_says_when_the_token_isnt_the_full_one(rig, scenes):
     scenes.feed.refresh()
     rig.qtbot.waitUntil(lambda: scenes.thumbs_note.isVisible())
     assert "full API token" in scenes.thumbs_note.text()
-    assert all(b.icon().isNull() for b in scenes.buttons.values())
+    assert all(not b.thumb.isVisibleTo(b) for b in scenes.buttons.values())
 
 
 def test_the_scene_list_stays_text_on_an_engine_without_stills(rig, qtbot, settings):
@@ -343,7 +389,7 @@ def test_the_scene_list_stays_text_on_an_engine_without_stills(rig, qtbot, setti
     panel.set_engine(rig.engine)
     rig.hello()
     qtbot.waitUntil(lambda: panel.feed.unavailable == TOO_OLD)
-    assert all(b.icon().isNull() for b in panel.buttons.values())
+    assert all(not b.thumb.isVisibleTo(b) for b in panel.buttons.values())
     assert not panel.thumbs_note.isVisible()
 
 

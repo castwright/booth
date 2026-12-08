@@ -163,14 +163,22 @@ def test_the_factory_makes_the_built_in_panels(settings):
 
 
 def scene_texts(panel):
-    return [b.text() for b in panel.buttons.values()]
+    return [b.shown_name() for b in panel.buttons.values()]
 
 
 def test_scenes_lists_the_program_and_marks_pgm(scenes):
-    assert scene_texts(scenes) == ["PGM\nCamera", "\nBe right back"]
+    assert scene_texts(scenes) == ["PGM Camera", "Be right back"]
     assert scenes.buttons["cam"].property("cwRole") == "danger"
     assert scenes.buttons["brb"].property("cwRole") is None
     assert not scenes.empty.isVisible()
+
+
+def test_scene_names_show_before_any_still(scenes):
+    # No stills from this engine yet: an empty frame, and the name under it.
+    for sid, b in scenes.buttons.items():
+        thumb = b.thumb.height() if b.thumb.isVisibleTo(b) else 0
+        assert b.sizeHint().height() >= thumb + b.name.fontMetrics().height()
+        assert b.name.full == {"cam": "Camera", "brb": "Be right back"}[sid]
 
 
 def test_a_cut_switches_and_shows_pending_until_answered(rig, scenes):
@@ -178,7 +186,7 @@ def test_a_cut_switches_and_shows_pending_until_answered(rig, scenes):
     assert rig.calls("program.switch")[-1]["params"] == {"scene": "brb"}
     assert scenes.buttons["brb"].property("cwRole") == "accent"
     rig.reply("program.switch", {"scene": "brb"})
-    assert scene_texts(scenes) == ["\nCamera", "PGM\nBe right back"]
+    assert scene_texts(scenes) == ["Camera", "PGM Be right back"]
     assert scenes.buttons["brb"].property("cwRole") == "danger"
     # The program scene is already on air: clicking it sends nothing.
     scenes.buttons["brb"].click()
@@ -212,7 +220,7 @@ def test_a_failed_switch_says_why(rig, scenes):
 
 def test_scenes_follow_the_program_event(rig, scenes):
     rig.send({"event": "program.scene", "data": {"scene": "brb"}})
-    assert scenes.buttons["brb"].text() == "PGM\nBe right back"
+    assert scenes.buttons["brb"].shown_name() == "PGM Be right back"
 
 
 def test_no_program_says_so(rig, settings):
@@ -424,7 +432,7 @@ def test_each_panel_recovers_after_an_engine_restart(rig, settings, panel_id):
     changed["status"]["stats"]["cpu_percent"] = 50
     rig.restart(changed)
     if panel_id == "scenes":
-        assert panel.buttons["brb"].text() == "PGM\nBe right back"
+        assert panel.buttons["brb"].shown_name() == "PGM Be right back"
     elif panel_id == "mixer":
         assert panel.strips["mic"].mute.text() == "Muted"
     elif panel_id == "sources":
