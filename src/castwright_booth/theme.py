@@ -7,11 +7,16 @@ values filled in, so the booth reads the variables from that and maps them onto 
 dark and light themes ship with the booth too, so it's themed before it connects.
 
 A theme's free-form `css` is for web pages and has no meaning in Qt: it's ignored here.
+
+A theme packaged with its own fonts (a `.cwtheme`) starts its stylesheet with `@font-face`
+rules pointing at the engine. Qt ignores those, so the booth loads each font's bytes itself
+(`load_font`) and remembers the family the theme calls it by.
 """
 
 from __future__ import annotations
 
 import colorsys
+import hashlib
 import re
 import tomllib
 from dataclasses import dataclass
@@ -167,12 +172,52 @@ def parse_font_stack(value: str) -> list[str]:
     return [f.strip().strip('"').strip("'") for f in value.split(",") if f.strip()]
 
 
+#: A theme font's family as the theme names it (lowercased) → the family Qt knows it by. A
+#: theme may call `IBM Plex Sans` "Plex"; its `@font-face` makes that work on the web.
+FONT_ALIASES: dict[str, str] = {}
+
+#: Fonts already loaded, by their bytes' hash → the families in them.
+_LOADED: dict[str, list[str]] = {}
+
+
+def font_faces(css: str) -> list[tuple[str, str]]:
+    """The `@font-face` rules the engine writes for a theme's fonts, as (family, url):
+    `@font-face { font-family: "Plex"; src: url("/themes/grain/fonts/plex.woff2") …`."""
+    out = []
+    for block in re.findall(r"@font-face\s*\{([^}]*)\}", css):
+        family = re.search(r'font-family:\s*"([^"]+)"', block)
+        src = re.search(r'src:\s*url\("([^"]+)"\)', block)
+        if family and src:
+            out.append((family.group(1), src.group(1)))
+    return out
+
+
+def load_font(family: str, data: bytes) -> bool:
+    """Loads a theme font's bytes into the app, so `family` (the theme's name for it) picks it.
+    False if Qt can't read it."""
+    key = hashlib.sha256(data).hexdigest()
+    families = _LOADED.get(key)
+    if families is None:
+        font_id = QFontDatabase.addApplicationFontFromData(data)
+        if font_id < 0:
+            return False
+        families = QFontDatabase.applicationFontFamilies(font_id)
+        _LOADED[key] = families
+    if not families:
+        return False
+    if family.lower() not in {f.lower() for f in families}:
+        FONT_ALIASES[family.lower()] = families[0]
+    return True
+
+
 def pick_font(stack: list[str], families: set[str] | None = None) -> QFont:
     """The first family in `stack` that's installed, else the first generic family's kind."""
     if families is None:
         families = set(QFontDatabase.families())
     lower = {f.lower(): f for f in families}
     for name in stack:
+        if name.lower() in FONT_ALIASES:
+            return QFont(FONT_ALIASES[name.lower()])
         if name.lower() in GENERIC_FONTS:
             hint = GENERIC_FONTS[name.lower()]
             if hint == QFont.StyleHint.Monospace:

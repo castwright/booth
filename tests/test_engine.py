@@ -262,3 +262,40 @@ def test_the_active_theme_comes_from_the_engine_and_follows_its_event(qtbot):
     n = len(changes)
     sockets.last.textMessageReceived.emit(json.dumps(event))
     assert len(changes) == n, "the same id again changes nothing"
+
+
+def test_get_bytes_fetches_raw_files_with_or_without_the_token(qtbot):
+    """Theme packages need the token; a package's fonts are open (castwright/booth#71)."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    seen: list[tuple[str, str | None]] = []
+
+    class Files(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append((self.path, self.headers.get("Authorization")))
+            body = b"PK\x03\x04zip" if self.path.endswith(".cwtheme") else b"\x00" * 100
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Files)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        e = make(Connection(f"http://127.0.0.1:{server.server_port}", "tok"))
+        got: list = []
+        e.get_bytes("/themes/grain.cwtheme", got.append, got.append)
+        e.get_bytes("/themes/grain/fonts/plex.ttf", got.append, got.append, token=False)
+        e.get_bytes("/themes/grain/fonts/big.ttf", got.append, got.append, token=False, limit=10)
+        qtbot.waitUntil(lambda: len(got) == 3, timeout=5000)
+        assert b"PK\x03\x04zip" in got
+        assert b"\x00" * 100 in got
+        assert any(isinstance(g, str) and "bigger" in g for g in got)
+        assert ("/themes/grain.cwtheme", "Bearer tok") in seen
+        assert ("/themes/grain/fonts/plex.ttf", None) in seen
+    finally:
+        server.shutdown()
