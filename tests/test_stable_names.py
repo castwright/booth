@@ -35,9 +35,10 @@ def test_settings_and_config_folder_names(qapp):
     assert QCoreApplication.applicationName() == "Castwright"
 
 
-def test_bundle_id_and_debian_package_name():
+def test_bundle_id_and_app_key():
     briefcase = PYPROJECT["tool"]["briefcase"]
-    # Briefcase makes the bundle ID, the .deb's name and /usr/bin/castwright-desk from the key.
+    # Briefcase makes the bundle ID and the desktop file (the app id) from the key. The .deb it
+    # names after the key too; scripts/deb-as-booth.py repacks that as castwright-booth.
     assert list(briefcase["app"]) == ["castwright-desk"]
     assert f"{briefcase['bundle']}.castwright-desk" == APP_ID == "com.castwright.castwright-desk"
     # It also runs the module named after the key, which hands over to the booth.

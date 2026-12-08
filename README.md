@@ -42,7 +42,7 @@ uv run castwright-booth
 
 ## It used to be called the desk
 
-The app was the desk until December 2026, and the repo was `castwright/desk`. Wherever the old name holds something you'd lose, it stays: the keyring service (`castwright-desk`), the layout key (`castwright-desk-qt`), the macOS bundle ID (`com.castwright.castwright-desk`), and the Debian package and its command (`castwright-desk`). Settings and the config folder never had "desk" in them. `castwright-desk` still starts it from source too.
+The app was the desk until December 2026, and the repo was `castwright/desk`. Wherever the old name holds something you'd lose, it stays: the keyring service (`castwright-desk`), the layout key (`castwright-desk-qt`), the macOS bundle ID and the Linux app id (`com.castwright.castwright-desk`). Settings and the config folder never had "desk" in them. The Debian package is `castwright-booth`, and it replaces a `castwright-desk` package when it installs; `/usr/bin/castwright-desk` stays as a link to `castwright-booth`. `castwright-desk` still starts it from source too.
 
 ## What's in it
 

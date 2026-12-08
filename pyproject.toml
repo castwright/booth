@@ -6,7 +6,8 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = "AGPL-3.0-or-later"
 license-files = ["LICENSE", "NOTICES"]
-authors = [{ name = "Aaron Cupp" }]
+# Briefcase writes the first author into the .deb's Maintainer field.
+authors = [{ name = "Aaron Cupp", email = "mrcupp@mrcupp.com" }]
 keywords = ["streaming", "broadcast", "obs", "qt"]
 
 dependencies = [
@@ -50,10 +51,11 @@ packages = ["src/castwright_booth"]
 project_name = "Castwright booth"
 bundle = "com.castwright"
 
-# The app key stays castwright-desk after the rename:
-# Briefcase builds the bundle ID (com.castwright.castwright-desk), the Debian
-# package name, /usr/bin/castwright-desk and the desktop file from it. Changing
-# it would make macOS see a new app and apt a second package.
+# The app key stays castwright-desk after the rename: Briefcase builds the
+# bundle ID (com.castwright.castwright-desk) and the desktop file, and so the
+# Wayland app id, from it. Changing it would make macOS see a new app. Briefcase
+# also names the Debian package and its command after it; CI repacks the .deb
+# as castwright-booth with scripts/deb-as-booth.py (castwright/booth#73).
 [tool.briefcase.app.castwright-desk]
 formal_name = "Castwright"
 description = "Control app for the Castwright broadcast engine."

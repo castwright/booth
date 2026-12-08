@@ -113,13 +113,19 @@ jobs:
           python3 scripts/check-qt-links.py build
           du -sh "$(find build -type d -path '*app_packages/PySide6' | head -1)"
 
-      # Briefcase names the file after the app key, castwright-desk, which stays
-      # so the Debian package keeps its name. The file says booth.
-      - name: Name the .deb
+      # Briefcase names the package after the app key, castwright-desk, which
+      # stays for the bundle ID and app id. Repack it as castwright-booth,
+      # taking over from castwright-desk (booth#73).
+      - name: Repack as castwright-booth
         run: |
-          for f in dist/castwright-desk_*.deb; do mv "$f" "dist/castwright-booth_${f#dist/castwright-desk_}"; done
+          python3 scripts/deb-as-booth.py dist/castwright-desk_*.deb
           ls -l dist/*.deb
-          dpkg-deb -f dist/castwright-booth_*.deb Package | grep -qx castwright-desk
+          deb=$(ls dist/castwright-booth_*.deb)
+          dpkg-deb -f "$deb" Package Version Maintainer Provides Conflicts Replaces
+          dpkg-deb -f "$deb" Package | grep -qx castwright-booth
+          dpkg-deb -f "$deb" Maintainer | grep -q '<[^@>]*@[^>]*>'
+          v=$(sed -n 's/^__version__ = "\(.*\)".*/\1/p' src/castwright_booth/__init__.py)
+          dpkg-deb -f "$deb" Version | grep -Eq "^$v(-|$)"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -142,17 +148,38 @@ jobs:
           name: castwright-booth-deb
           path: dist
 
-      - name: apt install the package
+      # What the bench has: a castwright-desk 0.1.0, the Tauri desk's or a
+      # booth .deb from before booth#73, with the files they shared.
+      - name: Install a stand-in castwright-desk 0.1.0
+        run: |
+          root=$(mktemp -d)
+          mkdir -p "$root/DEBIAN" "$root/usr/bin" "$root/usr/lib/castwright-desk" "$root/usr/share/applications"
+          printf 'Package: castwright-desk\nVersion: 0.1.0\nArchitecture: all\nMaintainer: CI <ci@example.invalid>\nDescription: stand-in for the old desk\n' > "$root/DEBIAN/control"
+          printf '#!/bin/sh\necho old desk\n' > "$root/usr/bin/castwright-desk"
+          chmod 755 "$root/usr/bin/castwright-desk"
+          touch "$root/usr/lib/castwright-desk/old" "$root/usr/share/applications/com.castwright.castwright-desk.desktop"
+          dpkg-deb --build --root-owner-group "$root" old-desk.deb
+          dpkg -i old-desk.deb
+          dpkg -s castwright-desk | grep -E "^Status|^Version"
+
+      # The bench's command: apt replaces castwright-desk with no --reinstall.
+      - name: apt install the package over it
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y ./dist/*.deb
+          if dpkg -s castwright-desk 2>/dev/null | grep -q "^Status: install ok installed"; then
+            echo "castwright-desk is still installed"; exit 1
+          fi
 
       - name: It installed what an operator needs
         run: |
-          # The package and command keep the name from before the rename.
-          dpkg -s castwright-desk | grep -E "^Status|^Version"
-          test -x /usr/bin/castwright-desk
+          dpkg -s castwright-booth | grep -E "^Status|^Version"
+          test -x /usr/bin/castwright-booth
+          # The old command, for benchhud and scripts.
+          test "$(readlink /usr/bin/castwright-desk)" = castwright-booth
+          test ! -e /usr/lib/castwright-desk/old
           ls /usr/share/applications/ | grep -i castwright
+          grep -x "Exec=/usr/bin/castwright-booth %F" /usr/share/applications/com.castwright.castwright-desk.desktop
           find /usr/share/icons -name '*castwright*' | grep -q . || { echo "no icon installed"; exit 1; }
 
       - name: Qt WebEngine has every library it links
@@ -169,12 +196,16 @@ jobs:
       - name: It starts (headless)
         run: |
           # Still running when the timeout fires (124) is the pass.
-          timeout 30 castwright-desk > run.log 2>&1 || code=$?
-          if [ "${code:-0}" != "124" ]; then
-            echo "castwright-desk exited with ${code:-0}; expected it to still be running"
-            cat run.log
-            exit 1
-          fi
+          # Both names: the old one is a symlink to the new.
+          for cmd in castwright-booth castwright-desk; do
+            code=0
+            timeout 30 "$cmd" > run.log 2>&1 || code=$?
+            if [ "$code" != "124" ]; then
+              echo "$cmd exited with $code; expected it to still be running"
+              cat run.log
+              exit 1
+            fi
+          done
 
   # Universal (arm64 + x86_64). A release or a run by hand signs it with the
   # Developer ID and has Apple notarize and staple both the app and the .dmg
