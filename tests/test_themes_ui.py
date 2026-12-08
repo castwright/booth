@@ -1,8 +1,15 @@
-from PySide6.QtCore import Qt
+import base64
+import io
+import json
+import zipfile
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QPalette
 
+from castwright_booth import theme as theme_mod
 from castwright_booth.theme import QtTheme
-from castwright_booth.themes_ui import BoothThemes, ThemeDialog, free_path, theme_id
+from castwright_booth.themes_ui import LIMITS, BoothThemes, ThemeDialog, free_path, theme_id
 
 MIDNIGHT_CSS = """/* Castwright theme `midnight` (dark) */
 :root {
@@ -243,3 +250,232 @@ def test_offline_there_is_no_on_stream_pick(qtbot, qapp, settings):
     qtbot.addWidget(d)
     d.list.setCurrentRow(1)
     assert not d.on_stream.isEnabled()
+
+
+# ---- .cwtheme packages: fonts and images (castwright/booth#71) ----
+
+#: A tiny TrueType font made for these tests; its family is "Castwright Test Face".
+FONT = (Path(__file__).parent / "fixtures" / "cwtest.ttf").read_bytes()
+FONT_FAMILY = "Castwright Test Face"
+
+GRAIN_TOML = """name = "Grain"
+[fonts]
+ui = ["Plex", "sans-serif"]
+[[faces]]
+family = "Plex"
+src = "fonts/plex.ttf"
+"""
+
+GRAIN_CSS = """/* Castwright theme `grain` (dark) */
+@font-face { font-family: "Plex"; src: url("/themes/grain/fonts/plex.ttf") format("truetype"); font-weight: normal; font-style: normal; font-display: swap; }
+:root {
+  color-scheme: dark;
+  --cw-bg: #101010;
+  --cw-font: "Plex", sans-serif;
+}
+"""  # noqa: E501
+
+
+def grain_package(font=FONT, folder=""):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr(f"{folder}theme.cwtheme.toml", GRAIN_TOML)
+        z.writestr(f"{folder}fonts/plex.ttf", font)
+        z.writestr(f"{folder}images/grain.png", b"\x89PNG\r\n\x1a\n")
+    return buf.getvalue()
+
+
+class PackageEngine(FakeEngine):
+    """A FakeEngine that also has `grain`, a theme installed from a package, and serves its
+    files."""
+
+    def __init__(self, font=FONT):
+        super().__init__()
+        self.font = font
+        self.themes.append({"id": "grain", "name": "Grain", "valid": True, "assets": []})
+        self.check = {
+            "ok": True,
+            "problems": [],
+            "name": "Grain",
+            "exists": False,
+            "stylesheet": GRAIN_CSS,
+            "assets": ["fonts/plex.ttf", "images/grain.png"],
+        }
+        self.fetched = []
+
+    def call(self, method, params=None, ok=None, err=None):
+        if method == "themes.get" and params["id"] == "grain":
+            self.calls.append((method, params))
+            ok(
+                {
+                    "id": "grain",
+                    "valid": True,
+                    "stylesheet": GRAIN_CSS,
+                    "source": GRAIN_TOML,
+                    "faces": [{"family": "Plex", "src": "fonts/plex.ttf"}],
+                    "assets": ["fonts/plex.ttf", "images/grain.png"],
+                }
+            )
+        else:
+            super().call(method, params, ok, err)
+
+    def get_bytes(self, path, ok, err=None, token=True, limit=None):
+        self.fetched.append((path, token))
+        if path == "/themes/grain/fonts/plex.ttf":
+            ok(self.font)
+        elif path == "/themes/grain.cwtheme":
+            ok(grain_package(self.font))
+        elif err:
+            err("404")
+
+
+def font_family(app):
+    return app.font().family()
+
+
+def test_package_ids_and_exports_never_overwrite(tmp_path):
+    assert theme_id("Grain.cwtheme") == "grain"
+    assert theme_id("https://example.com/t/Neon_Night.cwtheme") == "neon-night"
+    (tmp_path / "grain.cwtheme").write_bytes(b"x")
+    assert free_path(tmp_path, "grain.cwtheme").name == "grain-2.cwtheme"
+
+
+def test_font_faces_are_read_from_the_engines_stylesheet():
+    assert theme_mod.font_faces(GRAIN_CSS) == [("Plex", "/themes/grain/fonts/plex.ttf")]
+    assert theme_mod.font_faces(MIDNIGHT_CSS) == []
+
+
+def test_a_package_is_checked_previewed_in_its_font_and_installed(
+    qtbot, qapp, settings, monkeypatch, tmp_path
+):
+    e = PackageEngine()
+    t = BoothThemes(qapp, settings)
+    d = ThemeDialog(t, e)
+    qtbot.addWidget(d)
+    asked = []
+
+    def confirm(q):
+        # The preview is already showing, in the package's own font, when the user is asked.
+        asked.append((q, window_bg(qapp).name(), font_family(qapp)))
+        return True
+
+    monkeypatch.setattr(d, "confirm", confirm)
+    f = tmp_path / "Grain.cwtheme"
+    f.write_bytes(grain_package(folder="grain/"))
+    d.import_path(f)
+    sent = base64.b64encode(f.read_bytes()).decode()
+    assert ("themes.check", {"id": "grain", "package": sent}) in e.calls
+    assert ("themes.install", {"id": "grain", "package": sent, "replace": False}) in e.calls
+    assert asked == [("Add “Grain” to your themes?", "#101010", FONT_FAMILY)]
+    # The font came out of the package: the engine doesn't serve it before it's installed.
+    assert ("/themes/grain/fonts/plex.ttf", False) not in e.fetched
+    d.reject()
+
+
+def test_a_refused_package_says_why(qtbot, qapp, settings, monkeypatch, tmp_path):
+    e = PackageEngine()
+    e.check = {"ok": False, "problems": ["`fonts/evil.svg`: SVG isn't allowed"]}
+    d = ThemeDialog(BoothThemes(qapp, settings), e)
+    qtbot.addWidget(d)
+    said = []
+    monkeypatch.setattr(d, "refuse", said.append)
+    f = tmp_path / "evil.cwtheme"
+    f.write_bytes(grain_package())
+    d.import_path(f)
+    assert said == [["`fonts/evil.svg`: SVG isn't allowed"]]
+    assert not any(m == "themes.install" for m, _ in e.calls)
+
+
+def test_the_dialog_words_the_package_limits(qtbot, qapp, settings, tmp_path):
+    e = PackageEngine()
+    d = ThemeDialog(BoothThemes(qapp, settings), e)
+    qtbot.addWidget(d)
+    for words in ("2 MiB a file", "6 MiB in all", "64 files", "woff2", "webp", "No SVG"):
+        assert words in d.limits.text()
+        assert words in d.import_file.toolTip()
+    assert d.limits.text() == LIMITS
+    f = tmp_path / "huge.cwtheme"
+    f.write_bytes(b"PK\x03\x04" + b"x" * (6 * 1024 * 1024))
+    d.import_path(f)
+    assert "bigger than 6 MiB, too big for a theme package" in d.note.text()
+    assert not any(m == "themes.check" for m, _ in e.calls)
+
+
+def test_fetched_and_dropped_themes_are_told_apart_by_their_bytes(
+    qtbot, qapp, settings, monkeypatch, tmp_path
+):
+    e = PackageEngine()
+    d = ThemeDialog(BoothThemes(qapp, settings), e)
+    qtbot.addWidget(d)
+    monkeypatch.setattr(d, "confirm", lambda q: False)
+    package = grain_package()
+    monkeypatch.setattr(d, "fetch", lambda url, done: done(package))
+    d.import_from("https://example.com/themes/Grain.cwtheme")
+    assert ("themes.check", {"id": "grain", "package": base64.b64encode(package).decode()}) in (
+        e.calls
+    )
+    f = tmp_path / "Fresh.cwtheme.toml"
+    f.write_text('name = "Fresh"\n')
+    assert d._droppable(QUrl.fromLocalFile(str(f)))
+    assert not d._droppable(QUrl.fromLocalFile(str(tmp_path / "notes.txt")))
+    d.drop_url(QUrl.fromLocalFile(str(f)))
+    assert ("themes.check", {"id": "fresh", "text": 'name = "Fresh"\n'}) in e.calls
+
+
+def test_picking_a_package_theme_fetches_its_font_and_keeps_it(qtbot, qapp, settings):
+    e = PackageEngine()
+    t = BoothThemes(qapp, settings)
+    d = ThemeDialog(t, e)
+    qtbot.addWidget(d)
+    d.list.setCurrentRow(4)  # grain
+    assert ("/themes/grain/fonts/plex.ttf", False) in e.fetched, "fonts are fetched with no token"
+    assert font_family(qapp) == FONT_FAMILY
+    d.accept()
+    stored = json.loads(settings.value("theme/fonts"))
+    assert base64.b64decode(stored["/themes/grain/fonts/plex.ttf"]) == FONT
+
+    # Next start, before connecting: the theme opens in its own font, from the settings alone.
+    theme_mod.FONT_ALIASES.clear()
+    BoothThemes(qapp, settings).apply_kept()
+    assert font_family(qapp) == FONT_FAMILY
+    assert window_bg(qapp).name() == "#101010"
+    # Going back to a theme without fonts drops the kept bytes.
+    t.keep("midnight", MIDNIGHT_CSS)
+    assert not settings.value("theme/fonts")
+
+
+def test_connecting_refreshes_the_kept_themes_fonts(qtbot, qapp, settings):
+    t = BoothThemes(qapp, settings)
+    t.keep("grain", GRAIN_CSS)  # no engine yet: kept without its font
+    assert not settings.value("theme/fonts")
+    e = PackageEngine()
+    t.refresh(e)
+    assert ("/themes/grain/fonts/plex.ttf", False) in e.fetched
+    assert "/themes/grain/fonts/plex.ttf" in json.loads(settings.value("theme/fonts"))
+    assert font_family(qapp) == FONT_FAMILY
+
+
+def test_a_font_qt_cant_read_is_explained(qtbot, qapp, settings):
+    e = PackageEngine(font=b"not a font")
+    d = ThemeDialog(BoothThemes(qapp, settings), e)
+    qtbot.addWidget(d)
+    d.list.setCurrentRow(4)
+    assert "couldn't load the theme's font “Plex”" in d.note.text()
+    assert window_bg(qapp).name() == "#101010", "the theme still shows, in a fallback font"
+    d.reject()
+
+
+def test_a_theme_with_fonts_or_images_exports_as_a_package(qtbot, qapp, settings, tmp_path):
+    e = PackageEngine()
+    d = ThemeDialog(BoothThemes(qapp, settings), e)
+    qtbot.addWidget(d)
+    d.list.setCurrentRow(4)
+    d.export_current(tmp_path)
+    assert ("/themes/grain.cwtheme", True) in e.fetched, "the package route needs the token"
+    with zipfile.ZipFile(tmp_path / "grain.cwtheme") as z:
+        assert z.read("fonts/plex.ttf") == FONT
+    assert not (tmp_path / "grain.cwtheme.toml").exists()
+    # One without stays a .cwtheme.toml.
+    d.list.setCurrentRow(2)
+    d.export_current(tmp_path)
+    assert (tmp_path / "midnight.cwtheme.toml").exists()

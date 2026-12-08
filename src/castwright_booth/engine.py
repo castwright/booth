@@ -352,6 +352,38 @@ class Engine(QObject):
 
         reply.finished.connect(finished)
 
+    def get_bytes(
+        self,
+        path: str,
+        ok: Callable[[bytes], None],
+        err: Err | None = None,
+        token: bool = True,
+        limit: int | None = None,
+    ) -> None:
+        """A GET whose answer isn't JSON (a theme package, a font), as bytes. ``token=False``
+        sends none, for the engine's open routes. More than ``limit`` bytes is an error."""
+        req = QNetworkRequest(QUrl(self.conn.http_url(path)))
+        if token:
+            req.setRawHeader(b"Authorization", f"Bearer {self.conn.token}".encode())
+        req.setTransferTimeout(CALL_TIMEOUT_MS)
+        reply = self._net.get(req)
+
+        def finished() -> None:
+            data = bytes(reply.readAll().data())
+            failed = reply.error() != QNetworkReply.NetworkError.NoError
+            why = reply.errorString()
+            reply.deleteLater()
+            if failed:
+                if err:
+                    err(why)
+            elif limit is not None and len(data) > limit:
+                if err:
+                    err(f"it's bigger than {limit // (1024 * 1024)} MiB")
+            else:
+                ok(data)
+
+        reply.finished.connect(finished)
+
     def get_layout(self, profile: str, ok: Ok, err: Err) -> None:
         """The layout JSON stored for ``profile`` (None when there's none)."""
         self.http(
