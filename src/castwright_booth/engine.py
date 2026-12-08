@@ -60,6 +60,16 @@ def empty_state() -> dict[str, Any]:
         # The active profile's id, and the profiles the engine has ({id, name}).
         "profile": None,
         "profiles": [],
+        # The chat stream (castwright/castwright#237): `messages`, oldest first and at most
+        # CHAT_KEEP, kept in memory only. None until an engine that has one answers
+        # `chat.get`. Chat text never goes to a log or to settings.
+        "chat": None,
+        # Who provides what (castwright/castwright#238): slot (`chat.twitch`) → a plugin id,
+        # `engine` or `off`. None until an engine that has providers answers.
+        "providers": None,
+        # The engine's plugins by id ({id, name, state, reason, actions}), from
+        # `plugins.list` and `plugin.state`. None until an engine that has plugins answers.
+        "plugins": None,
         # The extra API tokens ({id, scopes, created_ms}, no secrets) from the last `tokens`
         # event (castwright/castwright#309). None until one comes; the Tokens view asks itself.
         "tokens": None,
@@ -95,11 +105,30 @@ def empty_state() -> dict[str, Any]:
     }
 
 
+def _chat_message(m: Any) -> bool:
+    """Whether ``m`` is a ChatMessage the booth can show: ids, a user and a list of parts."""
+    return (
+        isinstance(m, dict)
+        and isinstance(m.get("id"), str)
+        and isinstance(m.get("platform"), str)
+        and isinstance(m.get("user"), dict)
+        and isinstance(m.get("parts"), list)
+    )
+
+
 def empty_stream() -> dict[str, Any]:
     """What the engine says about this stream's events: ``events`` oldest first, the
     ``session`` they belong to (None off air), its ``totals`` and both leaderboards."""
     return {"session": None, "totals": None, "leaderboard": [], "all_time": [], "events": []}
 
+
+#: The most chat messages the booth keeps (the engine's ring holds 200; the booth keeps more
+#: once they've arrived, so a busy chat can be scrolled back a little further).
+CHAT_KEEP = 500
+#: How many a (re)connect asks the engine for: its whole ring.
+CHAT_BACKLOG = 200
+#: Plugin states in which a plugin is connected and its actions answer.
+PLUGIN_UP = ("running", "degraded")
 
 #: The most events a reconnect asks for to fill its gap (the engine's own cap).
 GAP_LIMIT = 1000
@@ -135,11 +164,17 @@ class Engine(QObject):
     ``layout``, ``edited``, ``themes``, ``stream`` (stream events, their ticks or a removal),
     ``totals`` (the stream's totals and leaderboards), ``counts`` (viewers, subscribers and
     followers), ``alerts`` (the alert queue), ``goals`` (the goals and their progress),
-    ``active_theme`` (the theme overlays wear on stream) or ``tokens`` (the extra API
-    tokens).
+    ``active_theme`` (the theme overlays wear on stream), ``tokens`` (the extra API
+    tokens), ``chat`` (the chat stream came or went; its lines come on :attr:`chat`),
+    ``providers`` (who provides what) or ``plugins`` (the plugins and their states).
     """
 
     changed = Signal(str)
+    #: The chat stream, one step at a time, so the chat panel doesn't redraw every line for
+    #: each new one: ``reset`` (None: the backlog replaced everything), ``message`` ({message,
+    #: dropped}: one appended, ``dropped`` gone from the front for the cap), or ``removed``
+    #: (None: deletes or a clear took some out). ``state["chat"]`` is already updated.
+    chat = Signal(str, object)
 
     def __init__(
         self,
@@ -452,6 +487,10 @@ class Engine(QObject):
             self.call("stats.get", ok=self._take_stats)
             # Older engines have no active theme either.
             self.call("themes.active", ok=self._take_active_theme)
+            # Nor chat, providers or plugins (Phase 2e).
+            self._fetch_chat()
+            self.call("providers.get", ok=self._take_providers)
+            self.call("plugins.list", ok=self._take_plugins)
             self.changed.emit("all")
         elif event == "program.scene":
             if s["program"] is not None:
@@ -542,11 +581,138 @@ class Engine(QObject):
             tokens = d.get("tokens")
             s["tokens"] = tokens if isinstance(tokens, list) else []
             self.changed.emit("tokens")
+        elif event in ("chat.message", "chat.delete", "chat.delete-user", "chat.clear"):
+            self._take_chat_event(event, d)
+        elif event == "providers":
+            self._take_providers(d)
+        elif event == "plugin.state":
+            self._take_plugin_state(d)
         elif event == "credits":
             c = s["credits"]
             if c is not None and d.get("action") in ("roll", "stop"):
                 c["cue"] = {"action": d["action"], "at_ms": d.get("at_ms")}
                 self.changed.emit("credits")
+
+    # ---- chat (castwright/castwright#237) ----
+    #
+    # Nothing here logs: chat text and names are viewers' words, and stay in memory.
+
+    def _fetch_chat(self) -> None:
+        def took(result: Any) -> None:
+            messages = result.get("messages") if isinstance(result, dict) else None
+            if not isinstance(messages, list):
+                return
+            kept = [m for m in messages if _chat_message(m)][-CHAT_KEEP:]
+            self.state["chat"] = {"messages": kept}
+            self.chat.emit("reset", None)
+            self.changed.emit("chat")
+
+        def failed(_why: str) -> None:
+            # An engine without a chat stream (or a token without chat:read).
+            if self.state["chat"] is not None:
+                self.state["chat"] = None
+                self.chat.emit("reset", None)
+                self.changed.emit("chat")
+
+        self.call("chat.get", {"limit": CHAT_BACKLOG}, ok=took, err=failed)
+
+    def _take_chat_event(self, event: str, d: dict[str, Any]) -> None:
+        chat = self.state["chat"]
+        if chat is None:
+            return  # the backlog hasn't come yet; it will include this
+        messages: list[dict[str, Any]] = chat["messages"]
+        if event == "chat.message":
+            if not _chat_message(d):
+                return
+            messages.append(d)
+            dropped = max(0, len(messages) - CHAT_KEEP)
+            del messages[:dropped]
+            self.chat.emit("message", {"message": d, "dropped": dropped})
+            return
+        platform = d.get("platform")
+        if event == "chat.delete":
+            gone = lambda m: m.get("platform") == platform and m.get("id") == d.get("id")  # noqa: E731
+        elif event == "chat.delete-user":
+            user = d.get("user")
+            uid = user.get("id") if isinstance(user, dict) else None
+            if uid is None:
+                return
+            gone = lambda m: m.get("platform") == platform and m["user"].get("id") == uid  # noqa: E731
+        else:  # chat.clear: one platform's, or every platform's without one
+            gone = lambda m: platform is None or m.get("platform") == platform  # noqa: E731
+        kept = [m for m in messages if not gone(m)]
+        if len(kept) != len(messages):
+            chat["messages"] = kept
+            self.chat.emit("removed", None)
+
+    def chat_provider(self, platform: str) -> str | None:
+        """The plugin that provides ``platform``'s chat, or None (``off``, or not known)."""
+        p = self.state["providers"]
+        v = p.get(f"chat.{platform}") if isinstance(p, dict) else None
+        return v if isinstance(v, str) and v not in ("off", "engine", "") else None
+
+    def _take_providers(self, result: Any) -> None:
+        if not isinstance(result, dict):
+            return
+        slots = {k: v for k, v in result.items() if isinstance(k, str) and isinstance(v, str)}
+        if slots != self.state["providers"]:
+            self.state["providers"] = slots
+            self.changed.emit("providers")
+
+    def _take_plugins(self, result: Any) -> None:
+        plugins = result.get("plugins") if isinstance(result, dict) else None
+        if not isinstance(plugins, list):
+            return
+        out: dict[str, dict[str, Any]] = {}
+        for p in plugins:
+            if not isinstance(p, dict) or not isinstance(p.get("id"), str):
+                continue
+            provides = p.get("provides")
+            actions = provides.get("actions") if isinstance(provides, dict) else None
+            out[p["id"]] = {
+                "id": p["id"],
+                "name": p.get("name") if isinstance(p.get("name"), str) else p["id"],
+                "state": p.get("state"),
+                "reason": p.get("reason"),
+                "actions": [a for a in actions or [] if isinstance(a, dict) and "id" in a],
+            }
+        self.state["plugins"] = out
+        self.changed.emit("plugins")
+
+    def _take_plugin_state(self, d: dict[str, Any]) -> None:
+        plugins = self.state["plugins"]
+        pid = d.get("id")
+        if plugins is None or not isinstance(pid, str):
+            return
+        if pid not in plugins or d.get("state") in PLUGIN_UP:
+            # New to this booth, or back up with what it offers this run: ask again.
+            self.call("plugins.list", ok=self._take_plugins)
+        p = plugins.setdefault(pid, {"id": pid, "name": pid, "actions": []})
+        p["state"], p["reason"] = d.get("state"), d.get("reason")
+        if p["state"] not in PLUGIN_UP:
+            p["actions"] = []
+        self.changed.emit("plugins")
+
+    def send_chat(
+        self,
+        plugin: str,
+        params: dict[str, Any],
+        ok: Ok | None = None,
+        err: Err | None = None,
+    ) -> None:
+        """Calls ``plugin``'s ``chat.send`` with ``params`` through ``plugins.invoke``.
+        There's no local echo: the message shows when the provider publishes it back."""
+
+        def done(r: Any) -> None:
+            if ok:
+                ok(r.get("result") if isinstance(r, dict) else r)
+
+        self.call(
+            "plugins.invoke",
+            {"plugin": plugin, "action": "chat.send", "params": params},
+            ok=done,
+            err=err,
+        )
 
     # ---- credits (castwright/castwright#290) ----
 
