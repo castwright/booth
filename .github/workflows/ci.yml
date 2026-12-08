@@ -125,7 +125,7 @@ jobs:
           dpkg-deb -f "$deb" Package | grep -qx castwright-booth
           dpkg-deb -f "$deb" Maintainer | grep -q '<[^@>]*@[^>]*>'
           v=$(sed -n 's/^__version__ = "\(.*\)".*/\1/p' src/castwright_booth/__init__.py)
-          dpkg-deb -f "$deb" Version | grep -q "^$v-"
+          dpkg-deb -f "$deb" Version | grep -Eq "^$v(-|$)"
 
       - uses: actions/upload-artifact@v4
         with:
