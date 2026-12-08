@@ -32,6 +32,13 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      # The checksum script, from this workflow's commit rather than the tag,
+      # so a tag older than the script can still be attached by hand. The
+      # installers come from the build job.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -47,4 +54,6 @@ jobs:
           files=(dist/*.deb dist/*.dmg)
           if [ ${#files[@]} -eq 0 ]; then echo "no installers built"; ls -l dist; exit 1; fi
           ls -l "${files[@]}"
-          gh release upload "$TAG" "${files[@]}" --clobber -R "$GITHUB_REPOSITORY"
+          # Hashed after the renames, so the names match the release's assets.
+          bash scripts/release-sha256sums.sh dist
+          gh release upload "$TAG" "${files[@]}" dist/SHA256SUMS --clobber -R "$GITHUB_REPOSITORY"
