@@ -30,6 +30,7 @@ from .layouts import LAYOUT_VERSION, LayoutSync
 from .panels import PanelWidget, TotalsPanel, make_panel
 from .preview import PreviewPanel
 from .themes_ui import BoothThemes, ThemeDialog
+from .tokens import TokensDialog
 from .topbar import TopBar
 from .urldocks import UrlDocks, decode_state, encode_state
 
@@ -93,6 +94,8 @@ class MainWindow(QMainWindow):
         self.local = SettingsStore(self.settings)
         self.themes = themes
         self.engine: Engine | None = None
+        # Booth → API tokens… (booth#72), made the first time it's asked for.
+        self.tokens_dialog: TokensDialog | None = None
         self.sync: LayoutSync | None = None
         self.editor = SceneEditor()
         self.preview = PreviewPanel()
@@ -280,6 +283,9 @@ class MainWindow(QMainWindow):
         obs = QAction("&Import from OBS…", self)
         obs.triggered.connect(self.import_from_obs)
         booth.addAction(obs)
+        tokens = QAction("API &tokens…", self)
+        tokens.triggered.connect(self.show_tokens)
+        booth.addAction(tokens)
         booth.addSeparator()
         quit_ = QAction("&Quit", self)
         quit_.setShortcut("Ctrl+Q")
@@ -305,6 +311,16 @@ class MainWindow(QMainWindow):
                 self, "Import from OBS", "Connect to an engine first: the import runs there."
             )
 
+    def show_tokens(self) -> TokensDialog:
+        """Booth → API tokens… (booth#72): one window, kept, following the current engine."""
+        if self.tokens_dialog is None:
+            self.tokens_dialog = TokensDialog(self)
+            self.tokens_dialog.set_engine(self.engine)
+        self.tokens_dialog.show()
+        self.tokens_dialog.raise_()
+        self.tokens_dialog.activateWindow()
+        return self.tokens_dialog
+
     # ---- the engine ----
 
     def start(self, conn: Connection) -> None:
@@ -324,6 +340,8 @@ class MainWindow(QMainWindow):
         self.editor.set_engine(e)
         for panel in self.panels.values():
             panel.set_engine(e)
+        if self.tokens_dialog is not None:
+            self.tokens_dialog.set_engine(e)
         self.use_layouts(sync)
         e.start()
 
