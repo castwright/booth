@@ -1,8 +1,23 @@
 # Castwright booth
 
-The native desktop control app for [Castwright](https://github.com/castwright/castwright), the broadcast engine. It's a Qt app (PySide6 + QML) that talks to the engine over its API. It doesn't run any media itself.
+The native desktop control app for [Castwright](https://github.com/castwright/castwright), the broadcast engine. It's a Qt app (PySide6, with a little QML for the program preview) that talks to the engine over its API. It doesn't run any media itself — the engine does that, and the booth runs a show from it: scenes, the mixer, going live, the accounts, the alerts.
 
-Work in progress. It replaces the web-based Tauri desk in `castwright/castwright` once it does everything that one does.
+It took over from the web-based Tauri desk, which is retired.
+
+## Install
+
+Every [release](https://github.com/castwright/booth/releases) has the installers and a `SHA256SUMS` for them:
+
+- **Linux** — a `.deb` for Ubuntu 26.04 (amd64): `sudo apt install ./castwright-*.deb`
+- **macOS** — a universal (Apple silicon and Intel) `.dmg`, macOS 13 or newer. It's signed with a Developer ID and notarized, so it opens like any other app. v0.1.0 came before that and needs right-click → Open the first time.
+
+Check a download before you install it:
+
+```bash
+sha256sum --ignore-missing -c SHA256SUMS
+```
+
+On macOS, `shasum -a 256 --ignore-missing -c SHA256SUMS`.
 
 ## Run it from source
 
@@ -29,13 +44,24 @@ uv run castwright-booth
 
 The app was the desk until December 2026, and the repo was `castwright/desk`. Wherever the old name holds something you'd lose, it stays: the keyring service (`castwright-desk`), the layout key (`castwright-desk-qt`), the macOS bundle ID (`com.castwright.castwright-desk`), and the Debian package and its command (`castwright-desk`). Settings and the config folder never had "desk" in them. `castwright-desk` still starts it from source too.
 
-## What's in it so far
+## What's in it
 
 - **The engine link** — the API's WebSocket, with its state and events, reconnecting on its own (1 s, doubling to 8 s). A token the engine turns down stops the retries and asks again.
-- **Docks** — every panel is a Qt dock: tab it, split it, pop it out into its own window, double-click the title to put it back. The panels are placeholders for now.
-- **Layouts per profile, on the engine** — `GET`/`PUT /profiles/{profile}/layout`. The booth keeps its layout under `castwright-desk-qt` in that document and leaves the rest alone, so it can't clash with the Tauri desk's. Move something in one booth and the others follow.
-- **The scene editor** — the scene on a canvas at program resolution: drag to move, handles to resize (corners keep the shape; Shift frees them), Alt-drag a handle to crop, with snapping to the canvas and the other boxes (hold Ctrl to turn it off). A layer list to reorder, hide, lock and rename; exact numbers for position, size, crop, rotation, fit and opacity; filters; and new, duplicate, rename and delete for scenes. Every change is an engine edit, so undo and redo are the engine's and cover every client's changes.
+- **Docks** — every panel is a Qt dock: tab it, split it, pop it out into its own window, double-click the title to put it back. The Docks menu shows and hides them, and resets the layout. Web pages (chat, alerts) can be docks too; one loads its page only while it's showing.
+- **Layouts per profile, on the engine** — `GET`/`PUT /profiles/{profile}/layout`. The booth keeps its layout under `castwright-desk-qt` in that document and leaves the rest alone. Move something in one booth and the others follow.
 - **The top bar** — engine and status, the profile switcher, and a hold to go live or to end. When the engine won't go live, its preflight problems are listed in its own words, with **Go live anyway** for the ones it lets you override.
+- **Program** — the live picture. On the engine's machine it reads the program over shared memory; from anywhere else it plays the engine's MJPEG preview. It stops while the dock's hidden, so a hidden preview costs the engine nothing.
+- **Scenes** — a button per scene with a thumbnail and its name, the one on program marked **PGM**, and a badge on a scene whose sources aren't all live. Click to switch, by cut or fade.
+- **The scene editor** — the scene on a canvas at program resolution: drag to move, handles to resize (corners keep the shape; Shift frees them), Alt-drag a handle to crop, with snapping to the canvas and the other boxes (hold Ctrl to turn it off). A layer list to reorder, hide, lock and rename; exact numbers for position, size, crop, rotation, fit and opacity; filters; audio sources from the engine's devices; the engine's overlay pages as browser sources; and new, duplicate, rename and delete for scenes. Every change is an engine edit, so undo and redo are the engine's and cover every client's changes.
+- **Import from OBS** — pick an OBS scene collection, see what it would add, replace, rename and keep, then replace your scenes or merge it in. The engine does the conversion; one Undo takes it back.
+- **Mixer** — a strip per audio source: meter, mute and fader.
+- **Sources and Destinations** — each one's state and a line of health, with the encoders feeding the outputs while you're live. Hover a row to see why it's down.
+- **Stats** — the OBS-style numbers: time on air, CPU, memory, frame rate, render time, frames lost per output and encoder, GPU memory. **Reset** zeroes them for every booth.
+- **Hit list** — every stream event from Twitch and YouTube in one list, newest first, to tick off once you've thanked them. Gift recipients fold under the gift. Ticks go through the engine, so the tablet and the Stream Deck see them too. Over the list, the alert queue: pause it, skip the alert on screen, replay a row's alert.
+- **Stream totals** — this stream's numbers (viewers, follows, subs, members, gifts, bits, Super Chats, tips, raids), the gifter leaderboard, and goals you can make, edit and reset with a live progress bar.
+- **Credits** — who the end-of-stream credits will list, and **Roll credits** and **Stop**.
+- **Accounts** — each platform's sign-in and connections. Twitch and YouTube sign in from here with a device code: the booth shows the code and the page to enter it on, and never sees the token. YouTube's daily API quota shows as a gauge. StreamElements shows its sign-in, socket and tip counts; its token goes in on the engine's machine.
+- **Themes** — Booth → Theme… picks the booth's own look, imports a theme from a file or a URL, exports one, and edits tokens (colours, fonts, radii, spacing) with a live preview. Every theme goes through the engine's checker first. The theme overlays wear on stream is set separately, for every client.
 
 ## Tests
 
