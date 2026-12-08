@@ -5,6 +5,7 @@ Cancel, every `accounts` state, and the engine's refusal shown as it is)."""
 import copy
 
 import pytest
+from PySide6.QtWidgets import QLabel
 
 from castwright_booth.panels import AccountsPanel
 from castwright_booth.panels.accounts import (
@@ -244,25 +245,136 @@ def test_live_is_asked_for_again_while_shown(rig, qtbot):
 # ---- the rest ----
 
 
-def test_streamelements_and_relay_until_the_engine_has_them(rig):
+def test_relay_until_the_engine_has_it(rig):
     p = start(rig, {"units": {}})
-    assert "castwright/castwright#227" in text(p, "streamelementsState")
     assert "castwright/castwright#243" in text(p, "relayState")
 
     rig.send(
         {
             "event": "status",
-            "data": {
-                "units": {},
-                "platforms": {"streamelements": {"state": "connected"}},
-                "relay": {"state": "error", "message": "bad secret"},
-            },
+            "data": {"units": {}, "relay": {"state": "error", "message": "bad secret"}},
         }
     )
-    assert text(p, "streamelementsState") == "Connected"
-    assert level(p, "streamelementsState") == "ok"
     assert level(p, "relayState") == "danger"
     assert text(p, "relayDetail") == "bad secret"
+
+
+# ---- StreamElements (booth#68, castwright/castwright#227) ----
+
+SE_LOGIN = "castwright-engine streamelements-login"
+
+
+def se(**s):
+    return {"units": {}, "platforms": {"streamelements": s}}
+
+
+def se_shown(p, name):
+    return not p.findChild(QLabel, name).isHidden()
+
+
+def test_streamelements_from_an_engine_without_it(rig):
+    p = start(rig, {"units": {}})
+    assert text(p, "streamelementsSignInState") == "Not reported by this engine"
+    assert "castwright/castwright#227" in text(p, "streamelementsSignInDetail")
+    assert text(p, "seSocketState") == "Not running"
+    assert text(p, "seTipsState") == "None"
+    assert button(p, "streamelements").isHidden()
+
+
+def test_streamelements_not_signed_in_points_to_the_command(rig):
+    p = start(
+        rig,
+        se(state="waiting", signed_in=False, message="no StreamElements token", tips=0, tests=0),
+    )
+    assert text(p, "streamelementsSignInState") == "Not signed in"
+    assert level(p, "streamelementsSignInState") == "warning"
+    assert SE_LOGIN in text(p, "streamelementsSignInDetail")
+    assert text(p, "seSocketState") == "Waiting for a token"
+    assert level(p, "seSocketState") == "warning"
+    # The why is said once, on the sign-in line.
+    assert not se_shown(p, "seSocketDetail")
+    # No button: the token can only go in on the engine's machine.
+    assert button(p, "streamelements").isHidden()
+
+
+def test_streamelements_refused_token_says_to_store_a_new_one(rig):
+    p = start(
+        rig,
+        se(state="waiting", signed_in=True, message="StreamElements refused the token: 401"),
+    )
+    assert text(p, "streamelementsSignInState") == "StreamElements refused the token"
+    assert level(p, "streamelementsSignInState") == "danger"
+    detail = text(p, "streamelementsSignInDetail")
+    assert "401" in detail
+    assert SE_LOGIN in detail
+    assert button(p, "streamelements").isHidden()
+
+
+def test_streamelements_connecting_then_live_with_counts(rig):
+    p = start(rig, se(state="connecting", signed_in=True, tips=0, tests=0, ignored=0))
+    assert text(p, "streamelementsSignInState") == "Signed in"
+    assert level(p, "streamelementsSignInState") == "ok"
+    assert text(p, "seSocketState") == "Connecting"
+    assert level(p, "seSocketState") == "warning"
+    assert text(p, "seTipsState") == "0 tips · 0 tests"
+
+    rig.send(
+        {
+            "event": "status",
+            "data": se(
+                state="live",
+                signed_in=True,
+                channel="5f1e2d3c",
+                tips=3,
+                tests=1,
+                ignored=4,
+                restarts=0,
+            ),
+        }
+    )
+    assert text(p, "seSocketState") == "Connected"
+    assert level(p, "seSocketState") == "ok"
+    assert not se_shown(p, "seSocketDetail")
+    assert text(p, "streamelementsSignInDetail") == "Channel 5f1e2d3c"
+    assert text(p, "seTipsState") == "3 tips · 1 test"
+    assert text(p, "seTipsDetail") == "4 relayed Twitch events ignored"
+    assert button(p, "streamelements").isHidden()
+
+
+def test_streamelements_offline_retrying(rig):
+    p = start(
+        rig,
+        se(
+            state="offline",
+            signed_in=True,
+            message="socket closed",
+            retry_in_ms=4000,
+            restarts=2,
+            tips=1,
+            tests=0,
+            ignored=1,
+        ),
+    )
+    assert text(p, "seSocketState") == "Reconnecting in 4 s"
+    assert level(p, "seSocketState") == "warning"
+    assert text(p, "seSocketDetail") == "socket closed · 2 reconnects"
+    assert text(p, "seTipsState") == "1 tip · 0 tests"
+    assert text(p, "seTipsDetail") == "1 relayed Twitch event ignored"
+    # Still signed in: a dropped socket isn't a sign-in problem.
+    assert text(p, "streamelementsSignInState") == "Signed in"
+
+
+def test_streamelements_off(rig):
+    p = start(
+        rig,
+        se(state="off", disabled=True, signed_in=False, message="CASTWRIGHT_PLATFORMS=off"),
+    )
+    assert text(p, "streamelementsSignInState") == "Off on this engine"
+    assert text(p, "streamelementsSignInDetail") == "CASTWRIGHT_PLATFORMS=off"
+    assert text(p, "seSocketState") == "Off"
+    assert level(p, "seSocketState") is None
+    assert text(p, "seTipsState") == "None"
+    assert button(p, "streamelements").isHidden()
 
 
 # ---- Twitch sign-in from the booth ----

@@ -9,8 +9,13 @@
   events reader and the counts reader, which ride along with ``/live`` as ``youtube_events``
   and ``youtube_counts``, and the day's API quota they share: units used of the budget, with
   the 70 % warning and the 90 % cut marked on the gauge.
-- **StreamElements** and the **relay**: shown once the engine reports them
-  (castwright/castwright#227, #243); until then they say so.
+- **StreamElements** (booth#68): signed in or not, the socket to StreamElements
+  (``status.platforms.streamelements``, castwright/castwright#227), and the tips, test tips
+  and ignored events it has seen. There's no sign-in from the booth: the token is pasted on
+  the engine's machine with ``castwright-engine streamelements-login``, so the card says
+  that instead of offering a button.
+- The **relay**: shown once the engine reports it (castwright/castwright#243); until then it
+  says so.
 
 ``/live`` only comes as an event when going live changes, so while this panel is on screen it
 asks for it again every :data:`LIVE_POLL_MS`.
@@ -90,6 +95,8 @@ PLATFORMS = (
     Platform("twitch", "Twitch", "Twitch"),
     Platform("youtube", "YouTube", "Google"),
 )
+#: Signed in on the engine's machine only, so it isn't in :data:`PLATFORMS`.
+STREAMELEMENTS = Platform("streamelements", "StreamElements", "StreamElements")
 PLATFORM = {p.id: p for p in PLATFORMS}
 
 
@@ -349,8 +356,86 @@ def youtube_counts_line(live: Any) -> Line:
     )
 
 
+SE_LOGIN = "castwright-engine streamelements-login"
+SE_SOCKET_WORDS = {
+    "waiting": ("Waiting for a token", "warning"),
+    "connecting": ("Connecting", "warning"),
+    "live": ("Connected", "ok"),
+    "offline": ("Reconnecting", "warning"),
+    "off": ("Off", None),
+}
+
+
+def streamelements_status(status: Any) -> dict[str, Any]:
+    return platform_status(status, "streamelements")
+
+
+def streamelements_sign_in(status: Any) -> SignIn:
+    """StreamElements' sign-in, from ``status.platforms.streamelements``: ``signed_in`` says a
+    token is stored; ``state: waiting`` with one stored means StreamElements refused it. It
+    never has a button: the token goes in on the engine's machine."""
+    se = streamelements_status(status)
+    if not se:
+        return SignIn(Line("Not reported by this engine", None, "Needs castwright/castwright#227"))
+    if se.get("disabled") or se.get("state") == "off":
+        return SignIn(Line("Off on this engine", None, se.get("message") or ""))
+    how = f"Sign in on the engine's machine: {SE_LOGIN}"
+    if se.get("signed_in") is not True:
+        return SignIn(Line("Not signed in", "warning", how))
+    if se.get("state") == "waiting":
+        why = se.get("message") or ""
+        again = f"Store a new token on the engine's machine: {SE_LOGIN}"
+        return SignIn(
+            Line("StreamElements refused the token", "danger", f"{why}\n{again}" if why else again)
+        )
+    channel = se.get("channel") if isinstance(se.get("channel"), str) else ""
+    return SignIn(Line("Signed in", "ok", f"Channel {channel}" if channel else ""))
+
+
+def streamelements_socket_line(status: Any) -> Line:
+    se = streamelements_status(status)
+    if not se:
+        return Line("Not running")
+    state = se.get("state")
+    text, level = SE_SOCKET_WORDS.get(state, (str(state or "Unknown"), None))
+    if state == "offline" and se.get("retry_in_ms"):
+        text += f" in {_seconds(se['retry_in_ms'])}"
+    details = []
+    if state != "waiting":
+        # A waiting socket's message is the sign-in's: it's said once, there.
+        details.append(se.get("message") or "")
+    restarts = se.get("restarts")
+    if isinstance(restarts, int) and restarts > 0:
+        details.append(f"{restarts} reconnect" + ("" if restarts == 1 else "s"))
+    return Line(text, level, " · ".join(d for d in details if d))
+
+
+def _count(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
+def streamelements_tips_line(status: Any) -> Line:
+    """Tips kept, test tips and relayed events ignored, since the engine started."""
+    se = streamelements_status(status)
+    if not se or se.get("state") == "off" or se.get("disabled"):
+        return Line("None")
+
+    def n(key: str) -> int:
+        v = se.get(key)
+        return v if isinstance(v, int) else 0
+
+    text = _count(n("tips"), "tip", "tips") + " · " + _count(n("tests"), "test", "tests")
+    ignored = n("ignored")
+    detail = (
+        f"{_count(ignored, 'relayed Twitch event', 'relayed Twitch events')} ignored"
+        if ignored
+        else ""
+    )
+    return Line(text, None, detail)
+
+
 def other_line(status: Any, key: str, issue: str) -> Line:
-    """A connection the engine doesn't have yet: StreamElements, the relay. Once it reports
+    """A connection the engine doesn't have yet: the relay. Once it reports
     one under ``status.platforms`` (or ``status``) it shows like the others."""
     s = _d(status)
     r = _d(s.get("platforms")).get(key)
@@ -608,6 +693,10 @@ class AccountsPanel(PanelWidget):
         for w in (self.quota_title, self.quota_gauge, self.quota_label):
             quota_box.addWidget(w)
         self.youtube.layout().addLayout(quota_box)
+        self.streamelements = _Card(
+            STREAMELEMENTS, (("seSocket", "Socket"), ("seTips", "Since start"))
+        )
+        col.addWidget(self.streamelements)
 
         others = QWidget()
         og = QGridLayout(others)
@@ -619,8 +708,7 @@ class AccountsPanel(PanelWidget):
         f.setBold(True)
         title.setFont(f)
         og.addWidget(title, 0, 0, 1, 2)
-        self.streamelements = _Row(og, 1, "StreamElements", "streamelements")
-        self.relay = _Row(og, 2, "Relay", "relay")
+        self.relay = _Row(og, 1, "Relay", "relay")
         col.addWidget(others)
         col.addStretch(1)
 
@@ -711,7 +799,7 @@ class AccountsPanel(PanelWidget):
             self.quota_label.setText(text + (f" · {day} (Pacific)" if day else ""))
             paint(self.quota_label, level)
 
-        self.streamelements.show_line(
-            other_line(status, "streamelements", "castwright/castwright#227")
-        )
+        self.streamelements.show_sign_in(streamelements_sign_in(status))
+        self.streamelements.rows["seSocket"].show_line(streamelements_socket_line(status))
+        self.streamelements.rows["seTips"].show_line(streamelements_tips_line(status))
         self.relay.show_line(other_line(status, "relay", "castwright/castwright#243"))
