@@ -258,7 +258,7 @@ def test_the_panels_read_switch_and_come_back(qtbot, settings, engine):
     w.start(engine.conn)
     scenes, sources, stats = w.panels["scenes"], w.panels["sources"], w.panels["stats"]
     qtbot.waitUntil(lambda: list(scenes.buttons) == ["blue", "red"], timeout=10_000)
-    assert scenes.buttons["blue"].text() == "PGM\nBlue"
+    assert scenes.buttons["blue"].shown_name() == "PGM Blue"
     qtbot.waitUntil(
         lambda: [r.name.text() for r in sources.rows] == ["Blue card", "Red card"], timeout=10_000
     )
@@ -273,7 +273,7 @@ def test_the_panels_read_switch_and_come_back(qtbot, settings, engine):
 
     scenes.set_transition("fade")
     scenes.buttons["red"].click()
-    qtbot.waitUntil(lambda: scenes.buttons["red"].text() == "PGM\nRed", timeout=5000)
+    qtbot.waitUntil(lambda: scenes.buttons["red"].shown_name() == "PGM Red", timeout=5000)
     assert engine.http("GET", "/program")["scene"] == "red"
 
     engine.stop()
@@ -281,7 +281,7 @@ def test_the_panels_read_switch_and_come_back(qtbot, settings, engine):
     engine.start()
     qtbot.waitUntil(lambda: w.engine.phase == OPEN, timeout=20_000)
     # A fresh engine starts on the profile's scene again, and the panels show it.
-    qtbot.waitUntil(lambda: scenes.buttons["blue"].text() == "PGM\nBlue", timeout=10_000)
+    qtbot.waitUntil(lambda: scenes.buttons["blue"].shown_name() == "PGM Blue", timeout=10_000)
     qtbot.waitUntil(lambda: len(sources.rows) == 2, timeout=10_000)
 
 
@@ -303,7 +303,7 @@ def test_themes_list_check_install_and_keep_on_a_real_engine(
 
     monkeypatch.setattr(d, "confirm", lambda q: True)
     text = (
-        'name = "Neon"\nauthor = "Test"\nversion = "1.0.0"\nlicense = "CC0-1.0"\n'
+        'name = "Neon"author = "Test"version = "1.0.0"license = "CC0-1.0"\n'
         'base = "dark"\n\n[colors]\naccent = "#ff00aa"\n'
     )
     d.bring_in("neon", text)

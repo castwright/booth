@@ -5,23 +5,25 @@ The choice of cut or fade is remembered on this booth. Mirrors the Tauri desk's 
 
 Each button shows a thumbnail of its scene (castwright/booth#62), on program or not, from the
 engine's ``scene.still`` (see :mod:`.stills`). A badge marks a scene whose sources aren't all
-live.
+live. The name is always shown under the thumbnail, cut short with an ellipsis when it's too
+long; the tooltip has it whole.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import QSettings, QSize, Qt
-from PySide6.QtGui import QIcon
+from PySide6.QtCore import QEvent, QSettings, QSize, Qt
 from PySide6.QtWidgets import (
     QButtonGroup,
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QPushButton,
     QSizePolicy,
     QToolButton,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -39,27 +41,115 @@ STILL_W = 160
 THUMB = QSize(TILE_MIN_W - 16, (TILE_MIN_W - 16) * 9 // 16)
 
 
+class ElidedLabel(QLabel):
+    """One line of text, cut short with an ellipsis when it doesn't fit."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.full = ""
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+
+    def set_full(self, text: str) -> None:
+        self.full = text
+        self._elide()
+
+    def _elide(self) -> None:
+        self.setText(
+            self.fontMetrics().elidedText(self.full, Qt.TextElideMode.ElideRight, self.width())
+        )
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._elide()
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            self._elide()
+
+
 class SceneButton(QToolButton):
+    """A scene: its thumbnail over its name, laid out by the button itself rather than by the
+    style, so no style clips the name. The program scene wears a PGM tag beside its name."""
+
+    MARGIN = 6
+    SPACING = 4
+
     def __init__(self, scene_id: str) -> None:
         super().__init__()
         self.scene_id = scene_id
         self.still: Still | None = None
         self.thumbs = False
+        self.pgm = False
         self._drawn = False
-        self.setMinimumHeight(64)
         self.setMinimumWidth(80)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.setIconSize(THUMB)
-        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+
+        self.thumb = QLabel()
+        self.thumb.setObjectName("scene-thumb")
+        self.thumb.setFixedSize(THUMB)
+        self.thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.thumb.hide()
+        self.tag = QLabel("PGM")
+        self.tag.setObjectName("scene-pgm")
+        self.tag.hide()
+        self.name = ElidedLabel()
+        self.name.setObjectName("scene-name")
+        for w in (self.thumb, self.tag, self.name):
+            w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(self.SPACING)
+        row.addWidget(self.tag)
+        row.addWidget(self.name, 1)
+        col = QVBoxLayout(self)
+        # The layout mustn't set the button's minimum size: _fit() does.
+        col.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
+        m = self.MARGIN
+        col.setContentsMargins(m, m, m, m)
+        col.setSpacing(self.SPACING)
+        col.addWidget(self.thumb, 0, Qt.AlignmentFlag.AlignHCenter)
+        col.addLayout(row)
+
+    def sizeHint(self) -> QSize:
+        # The layout's own size: a thumbnail (when shown) and a line of text, with room for the
+        # stylesheet's border. QToolButton's would come from the style and ignore the labels.
+        h = self.layout().totalSizeHint().height() + 2
+        return QSize(THUMB.width() + 2 * self.MARGIN + 2, max(h, 40))
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(80, self.sizeHint().height())
+
+    def _fit(self) -> None:
+        """Hold the button at its full height. The theme's ``min-height`` sets a smaller minimum
+        each time the button is restyled, and a grid takes a set minimum over sizeHint()."""
+        self.setMinimumHeight(self.sizeHint().height())
+        self.updateGeometry()
+
+    def shown_name(self) -> str:
+        """What the button reads, as drawn: the tag (on program) and the name, maybe elided."""
+        return f"{self.tag.text()} {self.name.text()}" if self.pgm else self.name.text()
 
     def show_as(self, name: str, pgm: bool, pending: bool, not_live: str = "") -> None:
-        # The tag line is there for every scene, so the buttons line up.
-        self.setText(f"{'PGM' if pgm else ''}\n{name}")
+        self.pgm = pgm
+        self.name.set_full(name)
+        self.tag.setVisible(pgm)
+        # Beside the tag the name reads on from it; alone it sits under the thumbnail's middle.
+        left = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        self.name.setAlignment(left if pgm else Qt.AlignmentFlag.AlignCenter)
         tip = f"{name} (on program)" if pgm else f"Switch to {name}"
         self.setToolTip(f"{tip}\n{not_live}" if not_live else tip)
-        self.setAccessibleName(name)
+        self.setAccessibleName(f"{name}, on program" if pgm else name)
         self.setAccessibleDescription(not_live)
-        restyle(self, "danger" if pgm else "accent" if pending else None)
+        role = "danger" if pgm else "accent" if pending else None
+        restyle(self, role)
+        fg = color("danger") if pgm else None
+        sheet = f"color: {fg.name()};" if fg else ""
+        self.name.setStyleSheet(sheet)
+        self.tag.setStyleSheet(f"{sheet} font-weight: bold;")
+        self._fit()
 
     def show_still(self, still: Still | None, thumbs: bool) -> None:
         """The scene's thumbnail (an empty frame until one comes); none when ``thumbs`` is off."""
@@ -68,12 +158,13 @@ class SceneButton(QToolButton):
         self._drawn = True
         self.still, self.thumbs = still, thumbs
         if not thumbs:
-            self.setIcon(QIcon())
-            self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-            return
-        dpr = self.devicePixelRatioF() or 1.0
-        self.setIcon(QIcon(thumb_pixmap(still, THUMB.width(), THUMB.height(), dpr)))
-        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+            self.thumb.clear()
+            self.thumb.hide()
+        else:
+            dpr = self.devicePixelRatioF() or 1.0
+            self.thumb.setPixmap(thumb_pixmap(still, THUMB.width(), THUMB.height(), dpr))
+            self.thumb.show()
+        self._fit()
 
 
 class ScenesPanel(PanelWidget):
