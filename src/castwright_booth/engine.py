@@ -60,6 +60,9 @@ def empty_state() -> dict[str, Any]:
         # The active profile's id, and the profiles the engine has ({id, name}).
         "profile": None,
         "profiles": [],
+        # The extra API tokens ({id, scopes, created_ms}, no secrets) from the last `tokens`
+        # event (castwright/castwright#309). None until one comes; the Tokens view asks itself.
+        "tokens": None,
         # The profile whose stored layout last changed, from a `profile.layout` event.
         "layout_changed": None,
         # The active stream type's layout key: shown instead of the profile's while set.
@@ -131,8 +134,9 @@ class Engine(QObject):
     ``program``, ``live``, ``preflight``, ``audio``, ``meters``, ``status``, ``profile``,
     ``layout``, ``edited``, ``themes``, ``stream`` (stream events, their ticks or a removal),
     ``totals`` (the stream's totals and leaderboards), ``counts`` (viewers, subscribers and
-    followers), ``alerts`` (the alert queue), ``goals`` (the goals and their progress) or
-    ``active_theme`` (the theme overlays wear on stream).
+    followers), ``alerts`` (the alert queue), ``goals`` (the goals and their progress),
+    ``active_theme`` (the theme overlays wear on stream) or ``tokens`` (the extra API
+    tokens).
     """
 
     changed = Signal(str)
@@ -501,6 +505,11 @@ class Engine(QObject):
                 self.changed.emit("stream")
             self.changed.emit("totals")
             self._take_credits(d)
+        elif event == "tokens":
+            # An extra token was made, replaced or revoked: the list as it is now, no secrets.
+            tokens = d.get("tokens")
+            s["tokens"] = tokens if isinstance(tokens, list) else []
+            self.changed.emit("tokens")
         elif event == "credits":
             c = s["credits"]
             if c is not None and d.get("action") in ("roll", "stop"):
