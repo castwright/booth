@@ -19,12 +19,13 @@ EMOTE = "https://static-cdn.example/emoticons/25/1.0"
 BROKEN = "https://static-cdn.example/emoticons/404/1.0"
 
 PROVIDERS = {"chat.twitch": "duplexchat", "chat.youtube": "duplexchat", "events.twitch": "engine"}
+#: duplexchat's own `chat.send` schema, in short: `platform` is required (#82).
 SEND_SCHEMA = {
     "type": "object",
-    "required": ["text"],
+    "required": ["platform", "text"],
     "properties": {
         "text": {"type": "string", "maxLength": 500},
-        "platform": {"enum": ["twitch", "youtube"]},
+        "platform": {"enum": ["twitch", "youtube", "both"]},
     },
 }
 
@@ -440,13 +441,42 @@ def test_a_reply_goes_through_the_providers_chat_send(rig, fetch):
     assert call["params"] == {
         "plugin": "duplexchat",
         "action": "chat.send",
-        "params": {"text": "BRB, swapping the board"},
+        "params": {"text": "BRB, swapping the board", "platform": "both"},
     }
     assert not panel.send_button.isEnabled()
     rig.reply("plugins.invoke", {"result": {"sent": 2}})
     assert panel.result.text() == "Sent."
     assert panel.input.text() == ""  # no local echo: nothing added to the lines
     assert len(panel.messages) == 1
+
+
+def test_both_without_a_both_value_sends_once_per_platform(rig, fetch):
+    schema = json.loads(json.dumps(SEND_SCHEMA))
+    schema["properties"]["platform"]["enum"] = ["twitch", "youtube"]
+    panel = start(rig, fetch, plugin_list=plugins(schema=schema))
+    assert panel.target.currentData() == "both"
+    panel.input.setText("hi all")
+    panel.send()
+    sent = [c["params"]["params"] for c in rig.calls("plugins.invoke")]
+    assert sent == [
+        {"text": "hi all", "platform": "twitch"},
+        {"text": "hi all", "platform": "youtube"},
+    ]
+    for c in rig.calls("plugins.invoke"):
+        rig.send({"id": c["id"], "result": {"result": {"sent": 1}}})
+    assert panel.result.text() == "Sent."
+
+
+def test_a_provider_of_one_platform_gets_that_platform(rig, fetch):
+    providers = dict(PROVIDERS, **{"chat.youtube": "off"})
+    panel = start(rig, fetch, providers=providers)
+    assert not panel.target.isVisible()
+    panel.input.setText("hi twitch")
+    panel.send()
+    assert rig.calls("plugins.invoke")[-1]["params"]["params"] == {
+        "text": "hi twitch",
+        "platform": "twitch",
+    }
 
 
 def test_clicking_a_line_aims_the_reply_at_its_platform(rig, fetch):
