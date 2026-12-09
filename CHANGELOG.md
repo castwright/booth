@@ -1,5 +1,62 @@
 # Changelog
 
+## [0.1.1](https://github.com/castwright/booth/compare/v0.1.0...v0.1.1) (2026-12-09)
+
+
+### Features
+
+* **accounts:** Accounts view with sign-in state, connections and YouTube quota ([43e49c0](https://github.com/castwright/booth/commit/43e49c0cfb1ee1ba76076822181a034e41fc9455))
+* **accounts:** Accounts view with sign-in state, connections and YouTube quota ([260b39a](https://github.com/castwright/booth/commit/260b39abe478556eace6e3fe95f0de5e73a364f4))
+* **accounts:** show StreamElements sign-in, socket and tip counts ([c1ebe8c](https://github.com/castwright/booth/commit/c1ebe8c6b44da0b37623599ecaf6979ad2e3b2ce))
+* **accounts:** show StreamElements sign-in, socket and tip counts ([b060990](https://github.com/castwright/booth/commit/b060990cb8bb135f31410f65f4e26797bdec49eb))
+* **accounts:** sign in to Twitch from the desk with a device code ([6542e41](https://github.com/castwright/booth/commit/6542e4101b1d2cf8fe7bf95ea332f0d85fe58652))
+* **accounts:** sign in to Twitch from the desk with a device code ([fae22da](https://github.com/castwright/booth/commit/fae22dacbe40a0ea795d234aeab0a514e6ae997f))
+* **accounts:** sign in to YouTube from the booth with Google's device code ([3769546](https://github.com/castwright/booth/commit/376954659d84cb6aa9b47d07fe6eb6d25096ad45))
+* **accounts:** sign in to YouTube from the booth with Google's device code ([3291a72](https://github.com/castwright/booth/commit/3291a72e18313ebed129d94b32e9cf66d4f8b8a3))
+* **chat:** native chat panel fed by the engine's chat stream ([dd21fa9](https://github.com/castwright/booth/commit/dd21fa92af7bd99e84205824972ce3b74d10bdd9))
+* **chat:** native chat panel fed by the engine's chat stream ([fb24e54](https://github.com/castwright/booth/commit/fb24e546cb6652e2406143b020230837fce02dcc))
+* **credits:** roll the end-of-stream credits from a Credits panel ([72bd9da](https://github.com/castwright/booth/commit/72bd9dabae9836abcfef01d927a4fd5e46614337))
+* **credits:** roll the end-of-stream credits from a Credits panel ([1e0ab84](https://github.com/castwright/booth/commit/1e0ab8408221129020e29050130c80747fcd82ca))
+* **editor:** Overlay picker for the engine's overlay pages ([b6ccfae](https://github.com/castwright/booth/commit/b6ccfae67845612c56afa12ab9590e3266c42707))
+* **editor:** Overlay picker for the engine's overlay pages ([b9498fa](https://github.com/castwright/booth/commit/b9498fa0d237006095254eb291c2d67be2d6544b))
+* **hitlist:** alert queue controls and gift recipients folded under their gift ([c6285ea](https://github.com/castwright/booth/commit/c6285ea72851ab7e45b19933cafee8f5948a3986))
+* **hitlist:** alert queue strip with pause, skip, queued count and row Replay ([0afbce9](https://github.com/castwright/booth/commit/0afbce9e394cea10ff9dbabbf55956909c741d54))
+* **hitlist:** fold gift recipients under their gift row ([ac8e68a](https://github.com/castwright/booth/commit/ac8e68a9e50643cdae3c07428fe17a79dc721b1f))
+* **hitlist:** follow moderators' removals and show hype train levels ([4a13f43](https://github.com/castwright/booth/commit/4a13f43fd65f340e118f516e51c9e7e96986f412))
+* **hitlist:** follow moderators' removals and show hype train levels ([45b30fc](https://github.com/castwright/booth/commit/45b30fc98697e1edc418cb5d7104320c1b23afc2))
+* **hitlist:** hit list panel for stream events from both platforms ([7a25a4e](https://github.com/castwright/booth/commit/7a25a4e64e520c8887ab6e347a575b4ea6dde5a7))
+* **hitlist:** hit list panel for stream events from both platforms ([1619d6f](https://github.com/castwright/booth/commit/1619d6ff96888052615c80487f3e186c012153dc))
+* **plugins:** plugin manager with grants, providers, logs, tokens and plugin docks ([45823cb](https://github.com/castwright/booth/commit/45823cb1eb6fee4e81156d54740a1e6d190c6e27))
+* **plugins:** plugin manager with grants, providers, logs, tokens and plugin docks ([17c6bf4](https://github.com/castwright/booth/commit/17c6bf4613199fdd9b6616844f892d5b209edb0f))
+* **scenes:** follow the engine's final OBS import format with plans, renames and keeps ([d27f4ba](https://github.com/castwright/booth/commit/d27f4ba5110e13e3c317b7021250828d271baf19))
+* **scenes:** import OBS scene collections from the scene editor ([8271388](https://github.com/castwright/booth/commit/827138820c0a9a9a4ab19455a97d62fbdb36977f))
+* **scenes:** import OBS scene collections from the scene editor ([f287e96](https://github.com/castwright/booth/commit/f287e963bec9ac7974aa81c4388d3ea71abd9c14))
+* **scenes:** show a thumbnail of every scene in the scene list and the OBS import dialog ([bf7d332](https://github.com/castwright/booth/commit/bf7d3323e56c1838927d76043387b39c9360a34d))
+* **scenes:** show a thumbnail of every scene in the scene list and the OBS import dialog ([e5b9be5](https://github.com/castwright/booth/commit/e5b9be51927b0c17f1cc2ecf83a6b66918509aba))
+* **stats:** OBS-style stats dock with outputs, encoders, render time and reset ([ab2da94](https://github.com/castwright/booth/commit/ab2da9435251b01cf48fa23be1aa0ab8d11567f8))
+* **stats:** OBS-style Stats dock with outputs, encoders, render time and reset ([19a0e76](https://github.com/castwright/booth/commit/19a0e76afe8ccbd3ef9dbc1d73cb594024188f6d))
+* **themes:** import and export .cwtheme packages with their fonts ([6d7b600](https://github.com/castwright/booth/commit/6d7b600389aae0e94eb1d56dcd66d36808643896))
+* **themes:** import and export .cwtheme packages with their fonts ([5803184](https://github.com/castwright/booth/commit/5803184fc00534fb165900a7f59a22bdcc99d081))
+* **themes:** overlay tokens and the active (on-stream) theme ([b36ef5a](https://github.com/castwright/booth/commit/b36ef5a3e194a3da13d0ecaddaf667530a5b6a34))
+* **themes:** overlay tokens and the active (on-stream) theme ([c940673](https://github.com/castwright/booth/commit/c940673d011accf30e3e4fcec81fe6b24514a64a))
+* **tokens:** make, list and revoke scoped API tokens ([32cc22e](https://github.com/castwright/booth/commit/32cc22e61d835cab30ad0df9d198ce2dbd63b57b))
+* **tokens:** make, list and revoke scoped API tokens ([b11e615](https://github.com/castwright/booth/commit/b11e6150d526321487d42cfa885be6b8147996a9))
+* **totals:** goal controls with presets, targets, windows, custom weights and live progress ([061823c](https://github.com/castwright/booth/commit/061823c44e20de53b4ef7526beeeb023919d2599))
+* **totals:** goal controls with presets, targets, windows, custom weights and live progress ([37606e8](https://github.com/castwright/booth/commit/37606e83f936b4b230aa59d56ad0718df79c48d7))
+* **totals:** stream totals and gifter leaderboard panel ([e568661](https://github.com/castwright/booth/commit/e568661f24c38cdddcc384477a7518f8a2fa8254))
+* **totals:** stream totals and gifter leaderboard panel ([17db7ab](https://github.com/castwright/booth/commit/17db7aba236baf8c1140f18f6b4849c9d4280173))
+
+
+### Bug Fixes
+
+* **chat:** give chat.send a platform when the reply goes to Both ([0d2cf50](https://github.com/castwright/booth/commit/0d2cf503db78de17e2ad52c77bbfea3905e98399))
+* **chat:** give chat.send a platform when the reply goes to Both ([ec2339c](https://github.com/castwright/booth/commit/ec2339c6165ef417521c34035e161c695ee216a4))
+* **packaging:** accept a .deb version without a Debian revision in CI ([7fd3e12](https://github.com/castwright/booth/commit/7fd3e123b4e9ef31bc63dff1eba1ce3b0ac8ec49))
+* **packaging:** ship the .deb as castwright-booth, replacing castwright-desk ([89837be](https://github.com/castwright/booth/commit/89837bef4561ea1aa5f0724504a511059813ac93))
+* **packaging:** ship the .deb as castwright-booth, replacing castwright-desk ([47bf3e3](https://github.com/castwright/booth/commit/47bf3e3f709ae34582e614570c5dd3e3b0e308c7))
+* **scenes:** show scene names on buttons ([e1d98e8](https://github.com/castwright/booth/commit/e1d98e8cffa592ea6305489aea5eae3be8a759a8))
+* **scenes:** show scene names on buttons ([2e88eba](https://github.com/castwright/booth/commit/2e88eba549573b664137b6cef7412b7655f51e3c))
+
 ## 0.1.0 (2026-12-06)
 
 
