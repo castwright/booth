@@ -228,6 +228,12 @@ def message_text(m: dict[str, Any]) -> str:
     return "".join(out)
 
 
+NO_PROVIDER = "No chat provider is set. Choose one in the plugin manager."
+NO_PROVIDER_LINKED = (
+    'No chat provider is set. Choose one in the <a href="plugins">plugin manager</a>.'
+)
+
+
 class ChatPanel(PanelWidget):
     redraw_on = ("chat", "providers", "plugins")
 
@@ -254,7 +260,10 @@ class ChatPanel(PanelWidget):
         self.notice.setObjectName("chat-notice")
         self.notice.setContentsMargins(8, 6, 8, 6)
         self.notice.setTextFormat(Qt.TextFormat.PlainText)
+        self.notice.linkActivated.connect(lambda _href: self._open_plugins())
         col.addWidget(self.notice)
+        #: Opens the plugin manager's Providers tab; the window sets it (booth#30).
+        self.open_plugins: Callable[[], None] | None = None
         self.empty = muted_label("Not connected.")
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         col.addWidget(self.empty, 1)
@@ -491,6 +500,10 @@ class ChatPanel(PanelWidget):
         bar.setValue(bar.maximum())
         self.view.jump.hide()
 
+    def _open_plugins(self) -> None:
+        if self.open_plugins is not None:
+            self.open_plugins()
+
     # ---- state ----
 
     def _providers(self) -> dict[str, str]:
@@ -509,7 +522,7 @@ class ChatPanel(PanelWidget):
             return None  # an engine without providers: nothing to say
         mine = self._providers()
         if not mine:
-            return "No chat provider is set. Choose one in the plugin manager."
+            return NO_PROVIDER
         plugins = s.get("plugins")
         if plugins is None:
             return None
@@ -571,7 +584,14 @@ class ChatPanel(PanelWidget):
         self.empty.setVisible(not has_lines)
         self.view.setVisible(has_lines)
         problem = self._problem()
-        self.notice.setText(problem or "")
+        if problem == NO_PROVIDER and self.open_plugins is not None:
+            # The one notice the booth writes itself: safe as rich text, with the link.
+            self.notice.setTextFormat(Qt.TextFormat.RichText)
+            self.notice.setText(NO_PROVIDER_LINKED)
+        else:
+            # Others carry a plugin's reason: never rich text.
+            self.notice.setTextFormat(Qt.TextFormat.PlainText)
+            self.notice.setText(problem or "")
         self.notice.setVisible(bool(problem))
         restyle(self.notice, "danger" if problem else "muted")
 
