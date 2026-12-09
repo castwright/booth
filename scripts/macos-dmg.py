@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Put a signed Castwright.app in a .dmg, laid out the way Briefcase lays it out.
+"""Put a signed Castwright Booth.app in a .dmg, laid out the way Briefcase lays it out.
 
     scripts/macos-dmg.py APP DMG --volume-name "Castwright 0.2.0" [--identity ID]
 

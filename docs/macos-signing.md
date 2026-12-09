@@ -9,7 +9,7 @@ on first launch). So does a repo without the secrets.
 
 What the job does with a certificate:
 
-1. `briefcase build` makes a universal (arm64 + x86_64) `Castwright.app`.
+1. `briefcase build` makes a universal (arm64 + x86_64) `Castwright Booth.app`.
    `briefcase create` has already removed the PySide6 modules the booth
    doesn't use (`cleanup_paths` in `pyproject.toml`), so they never reach the
    signing list. `scripts/check-qt-links.py` then fails the job if anything
@@ -79,7 +79,7 @@ To check it the way a venue Mac will, download the artifact (a browser
 download gets quarantined, which is the point), mount it and run:
 
 ```bash
-spctl -a -vv -t exec "/Volumes/Castwright <version>/Castwright.app"
+spctl -a -vv -t exec "/Volumes/Castwright Booth <version>/Castwright Booth.app"
 ```
 
 It should say `accepted` and `source=Notarized Developer ID`. The next
@@ -111,7 +111,7 @@ uvx briefcase create macOS app --no-input && uvx briefcase build macOS app --no-
 ```
 
 ```bash
-python3 scripts/macos-sign.py build/castwright-desk/macos/app/Castwright.app --identity <SHA-1> --entitlements build/castwright-desk/macos/app/Entitlements.plist --quiet
+python3 scripts/macos-sign.py "build/castwright-desk/macos/app/Castwright Booth.app" --identity <SHA-1> --entitlements build/castwright-desk/macos/app/Entitlements.plist --quiet
 ```
 
 Notarize the app before building the image, then the image. `op run` hands
@@ -123,13 +123,13 @@ export APPLE_API_KEY="op://Private/Apple Developer ID signing/<field>" APPLE_API
 ```
 
 ```bash
-op run -- scripts/macos-notarize.sh build/castwright-desk/macos/app/Castwright.app
+op run -- scripts/macos-notarize.sh "build/castwright-desk/macos/app/Castwright Booth.app"
 ```
 
 Build the `.dmg` around the stapled app:
 
 ```bash
-uvx --from briefcase python scripts/macos-dmg.py build/castwright-desk/macos/app/Castwright.app dist/castwright-booth-local.dmg --volume-name "Castwright local" --identity <SHA-1>
+uvx --from briefcase python scripts/macos-dmg.py "build/castwright-desk/macos/app/Castwright Booth.app" dist/castwright-booth-local.dmg --volume-name "Castwright local" --identity <SHA-1>
 ```
 
 Then notarize the image:

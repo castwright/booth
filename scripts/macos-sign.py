@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sign Castwright.app from the inside out, for Gatekeeper and notarization.
+"""Sign Castwright Booth.app from the inside out, for Gatekeeper and notarization.
 
     scripts/macos-sign.py APP --entitlements APP.entitlements [--identity ID] [--dry-run]
 

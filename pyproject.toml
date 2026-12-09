@@ -57,7 +57,9 @@ bundle = "com.castwright"
 # also names the Debian package and its command after it; CI repacks the .deb
 # as castwright-booth with scripts/deb-as-booth.py (castwright/booth#73).
 [tool.briefcase.app.castwright-desk]
-formal_name = "Castwright"
+# The app's name on disk and in the dock: Castwright Booth.app on macOS. The
+# window title and QSettings name stay "Castwright" (app.py).
+formal_name = "Castwright Booth"
 description = "Control app for the Castwright broadcast engine."
 # Debian packages require one; shown by apt show and software centres.
 long_description = """Castwright booth is the control room for the Castwright broadcast engine.

@@ -219,7 +219,7 @@ jobs:
     runs-on: macos-latest
     env:
       QT_QPA_PLATFORM: offscreen
-      APP: build/castwright-desk/macos/app/Castwright.app
+      APP: build/castwright-desk/macos/app/Castwright Booth.app
       # Booleans as strings: a step's `if` can't read secrets directly. Never
       # on a pull request, so a PR's code never runs with the certificate.
       SIGNING: ${{ github.event_name != 'pull_request' && secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' }}
@@ -328,7 +328,7 @@ jobs:
             fi
             kill "$pid"
           }
-          bin="$APP/Contents/MacOS/Castwright"
+          bin="$APP/Contents/MacOS/Castwright Booth"
           starts "$bin"
           if arch -x86_64 /usr/bin/true 2>/dev/null; then
             starts arch -x86_64 "$bin"
@@ -352,7 +352,7 @@ jobs:
         run: |
           version=$(sed -n 's/^__version__ = "\(.*\)".*/\1/p' src/castwright_booth/__init__.py)
           python scripts/macos-dmg.py "$APP" "dist/castwright-booth-$version.dmg" \
-            --volume-name "Castwright $version" --identity "$IDENTITY"
+            --volume-name "Castwright Booth $version" --identity "$IDENTITY"
           ls -l dist/*.dmg
 
       - name: Notarize and staple the .dmg
@@ -373,7 +373,7 @@ jobs:
           grep -q "source=Notarized Developer ID" "$RUNNER_TEMP/spctl-dmg.txt"
           mnt=$(mktemp -d)
           hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mnt" > /dev/null
-          app="$mnt/Castwright.app"
+          app="$mnt/Castwright Booth.app"
           codesign --verify --deep --strict "$app"
           spctl -a -vv -t exec "$app" 2>&1 | tee "$RUNNER_TEMP/spctl-app.txt"
           grep -q "source=Notarized Developer ID" "$RUNNER_TEMP/spctl-app.txt"
@@ -381,9 +381,9 @@ jobs:
           # so check the app carries its own, inside the image and copied out.
           xcrun stapler validate "$app"
           copy=$(mktemp -d)
-          ditto "$app" "$copy/Castwright.app"
-          xcrun stapler validate "$copy/Castwright.app"
-          codesign --verify --deep --strict "$copy/Castwright.app"
+          ditto "$app" "$copy/Castwright Booth.app"
+          xcrun stapler validate "$copy/Castwright Booth.app"
+          codesign --verify --deep --strict "$copy/Castwright Booth.app"
           hdiutil detach -quiet "$mnt"
 
       - name: Say how it was signed
