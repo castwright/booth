@@ -50,7 +50,13 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           shopt -s nullglob
-          for f in dist/*' '*; do mv "$f" "${f// /-}"; done
+          # GitHub renames an asset on upload: a space becomes "-" and a "~"
+          # (the .deb's 1~ubuntu-resolute) becomes ".". Rename first, so
+          # SHA256SUMS names the files the release ends up with.
+          for f in dist/*[' ~']*; do
+            n=${f// /-}
+            mv "$f" "${n//\~/.}"
+          done
           files=(dist/*.deb dist/*.dmg)
           if [ ${#files[@]} -eq 0 ]; then echo "no installers built"; ls -l dist; exit 1; fi
           ls -l "${files[@]}"
