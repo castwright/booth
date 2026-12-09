@@ -19,6 +19,8 @@ Every [release](https://github.com/castwright/booth/releases) has the installers
 
 The booth runs no media itself, so it needs an engine to connect to, on this machine or another.
 
+The macOS app is built to carry its own engine: when a castwright release has a full macOS engine bundle, it goes in `Castwright Booth.app/Contents/Resources/engine/`. With no engine set up, the booth then starts that engine on `127.0.0.1:4466` with your `~/.config/castwright/castwright.toml`, connects to it, and stops it when you quit. Its log is `~/Library/Logs/Castwright/engine.log`. **No release has a macOS engine with media yet** (castwright/castwright#347), so today's `.dmg` holds only the booth, and it asks for an engine on another machine. `CASTWRIGHT_BOOTH_ENGINE` names an engine binary to start the same way.
+
 Check a download before you install it:
 
 ```bash

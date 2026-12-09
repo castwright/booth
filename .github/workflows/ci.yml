@@ -261,6 +261,16 @@ jobs:
           briefcase create macOS app --no-input
           briefcase build  macOS app --no-input
 
+      # The engine's universal macOS bundle, from the latest castwright release,
+      # checked against its SHA256SUMS, in Contents/Resources/engine/. Before
+      # signing, so the app's signature covers it. Releases carry only a
+      # control-API-only engine so far (castwright/castwright#347): then
+      # nothing is bundled and the app asks for an engine address, as before.
+      - name: Bundle the engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/fetch-macos-engine.sh "$APP"
+
       # The bundle ID stays com.castwright.castwright-desk after the rename to
       # booth: a new one would make macOS treat it as a different app.
       - name: The bundle ID hasn't changed

@@ -9,7 +9,8 @@ from PySide6.QtCore import QCoreApplication, QSettings, QStandardPaths, Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from . import __version__
-from .connection import ConnectionStore, SavedConnectionError, tauri_config_dirs
+from .connection import Connection, ConnectionStore, SavedConnectionError, tauri_config_dirs
+from .local_engine import LocalEngine, LocalEngineError, bundled_engine
 from .themes_ui import BoothThemes
 from .window import MainWindow
 
@@ -45,16 +46,36 @@ def main() -> int:
     themes.apply_kept()
     window = MainWindow(store, themes=themes)
     window.show()
+    configured = True
     try:
         conn = store.load()
+        configured = conn is not None
     except SavedConnectionError as err:
         QMessageBox.warning(window, "Engine", str(err))
         conn = None
+    if not configured:
+        conn = start_bundled_engine(app, window)
     if conn is not None:
         window.start(conn)
     else:
         window.ask_connection("Connect to an engine")
     return app.exec()
+
+
+def start_bundled_engine(app: QApplication, window: MainWindow) -> Connection | None:
+    """No engine set up: start the one inside the app, if there is one, and stop it on quit."""
+    program = bundled_engine()
+    if program is None:
+        return None
+    engine = LocalEngine(program)
+    app.aboutToQuit.connect(engine.stop)
+    try:
+        engine.start()
+        return engine.connection()
+    except LocalEngineError as err:
+        engine.stop()
+        QMessageBox.warning(window, "Engine", str(err))
+        return None
 
 
 if __name__ == "__main__":
