@@ -14,6 +14,7 @@ from shiboken6 import Shiboken
 from castwright_booth import tokens as tk
 from castwright_booth.connection import Connection
 from castwright_booth.engine import Engine
+from castwright_booth.plugins import PluginManager
 from castwright_booth.window import MainWindow
 from conftest import FakeSocket
 
@@ -297,7 +298,7 @@ def test_the_revoke_confirm_says_connections_drop_at_once(panel, monkeypatch):
     assert "relay" in seen["text"] and "at once" in seen["text"]
 
 
-def test_the_booth_menu_opens_the_tokens_window(qtbot, settings, engine):
+def test_the_booth_menu_opens_the_plugin_managers_tokens_tab(qtbot, settings, engine):
     window = MainWindow(settings=settings)
     qtbot.addWidget(window)
     action = next(
@@ -305,9 +306,10 @@ def test_the_booth_menu_opens_the_tokens_window(qtbot, settings, engine):
     )
     window.engine = engine
     action.trigger()
-    d = window.tokens_dialog
-    assert isinstance(d, tk.TokensDialog) and d.isVisible()
-    assert [r[0] for r in rows(d.panel)] == ["deck", "relay"]
+    d = window.plugin_manager
+    assert isinstance(d, PluginManager) and d.isVisible()
+    assert d.tabs.currentWidget() is d.tokens
+    assert [r[0] for r in rows(d.tokens)] == ["deck", "relay"]
     # Asking again raises the same window.
     assert window.show_tokens() is d
 
@@ -330,7 +332,7 @@ def test_the_secret_never_reaches_a_log_or_the_settings(qtbot, tmp_path, caplog,
     window = MainWindow(settings=settings)
     qtbot.addWidget(window)
     window.engine = engine
-    panel = window.show_tokens().panel
+    panel = window.show_tokens().tokens
 
     d = panel.ask_make()
     d.id_field.setText("leak-check")

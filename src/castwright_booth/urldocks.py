@@ -15,6 +15,11 @@ its zygotes (and, on Linux, its GPU thread in the booth) stay until the booth qu
 wait for the engine's layout before loading anything, and a dock that the engine's layout
 drops never starts Chromium at all.
 
+A dock can also hold a plugin's page as a ``plugin://<id>/<path>`` URL (castwright/castwright
+plugin API §11), so a layout keeps the plugin and not its port. The window resolves it against
+the plugin's ``base_url`` from ``plugins.list`` each time it loads, and a dock whose plugin is
+down says so instead of loading.
+
 Mirrors the Tauri desk's ``urldock.ts`` and ``docks.ts``.
 """
 
@@ -22,6 +27,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import secrets
 import string
 from collections.abc import Callable
@@ -54,6 +60,11 @@ _log = logging.getLogger(__name__)
 UNLOAD_AFTER_MS = 60_000
 #: The web profile every dock shares: cookies and sign-ins (a chat's, say) are kept on disk.
 PROFILE_NAME = "castwright-docks"
+#: A plugin page's scheme (castwright/castwright plugin API §11).
+PLUGIN_SCHEME = "plugin"
+#: A plugin id, as the engine takes it.
+PLUGIN_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+IDLE = "Loads when shown."
 
 
 @dataclass(frozen=True)
@@ -68,12 +79,25 @@ class DockSpec:
         return {"id": self.id, "url": self.url, "title": self.title}
 
 
+def plugin_of(url: str) -> str | None:
+    """The plugin id of a ``plugin://<id>/…`` URL, or None for any other URL."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    if parts.scheme.lower() != PLUGIN_SCHEME or not PLUGIN_ID.fullmatch(parts.netloc):
+        return None
+    return parts.netloc
+
+
 def dock_url(text: str) -> str | None:
-    """A dock's URL: http or https only, and a bare host gets ``https://``. None if it isn't
-    one."""
+    """A dock's URL: http, https or ``plugin://<id>/…``, and a bare host gets ``https://``.
+    None if it isn't one."""
     s = text.strip()
     if not s or any(c.isspace() for c in s):
         return None
+    if plugin_of(s) is not None:
+        return s
     if "://" not in s:
         s = "https://" + s
     try:
@@ -87,7 +111,9 @@ def dock_url(text: str) -> str | None:
 
 
 def default_title(url: str) -> str:
-    """A title for a dock whose user gave none: the page's host."""
+    """A title for a dock whose user gave none: the page's host, or its plugin."""
+    if (pid := plugin_of(url)) is not None:
+        return pid
     try:
         return urlsplit(url).netloc or url
     except ValueError:
@@ -96,7 +122,9 @@ def default_title(url: str) -> str:
 
 def shown_address(url: str) -> str:
     """What the booth shows of a dock's URL: its scheme and host, never a path or query that
-    may hold a token."""
+    may hold a token. A plugin page shows as ``plugin://<id>``."""
+    if (pid := plugin_of(url)) is not None:
+        return f"{PLUGIN_SCHEME}://{pid}"
     try:
         parts = urlsplit(url)
         host = parts.hostname or ""
@@ -212,6 +240,15 @@ def web_view(parent: QWidget, url: str) -> QWidget:
 
 #: Builds the widget that shows a dock's page.
 ViewFactory = Callable[[QWidget, str], QWidget]
+#: Turns a dock's URL into the one to load: (url, None), or (None, why it can't load now).
+Resolver = Callable[[str], "tuple[str | None, str | None]"]
+
+
+def no_engine(url: str) -> tuple[str | None, str | None]:
+    """The resolver before a window gives one: web pages load, plugin pages wait."""
+    if plugin_of(url) is not None:
+        return None, "Connect to an engine to open this plugin's page."
+    return url, None
 
 
 class UrlDock(QDockWidget):
@@ -245,6 +282,10 @@ class UrlDock(QDockWidget):
         #: Whether the dock may load its page now. :class:`UrlDocks` holds loads back until
         #: the engine's layout has been shown.
         self.can_load: Callable[[], bool] = lambda: True
+        #: Turns the spec's URL into the one to load (see :data:`Resolver`).
+        self.resolve: Resolver = no_engine
+        #: The URL the current view loaded, after resolving.
+        self.loaded_url: str | None = None
 
         body = QWidget()
         col = QVBoxLayout(body)
@@ -267,7 +308,9 @@ class UrlDock(QDockWidget):
         row.addWidget(remove)
         self._stack_host = QWidget()
         self._stack = QStackedLayout(self._stack_host)
-        self._idle = QLabel("Loads when shown.")
+        self._idle = QLabel(IDLE)
+        self._idle.setObjectName("urldock-idle")
+        self._idle.setWordWrap(True)
         self._idle.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._idle.setProperty("cwRole", "muted")
         self._stack.addWidget(self._idle)
@@ -320,16 +363,26 @@ class UrlDock(QDockWidget):
         if not self.showing and not self.window().isMinimized():
             self.unload()
 
+    @property
+    def is_plugin(self) -> bool:
+        return plugin_of(self.spec.url) is not None
+
     def load(self) -> None:
         if self.view is not None:
             return
+        url, why = self.resolve(self.spec.url)
+        if url is None:
+            self._idle.setText(why or "This page can't load now.")
+            return
+        self._idle.setText(IDLE)
         try:
-            view = self._view_factory(self._stack_host, self.spec.url)
+            view = self._view_factory(self._stack_host, url)
         except Exception as err:  # a broken QtWebEngine (a missing system library on Linux)
             _log.warning("dock %s couldn't load: %s", self.spec.id, err)
             self._idle.setText(f"This dock needs Qt WebEngine, which didn't load: {err}")
             return
         self.view = view
+        self.loaded_url = url
         self.loads += 1
         self._stack.addWidget(view)
         self._stack.setCurrentWidget(view)
@@ -337,6 +390,7 @@ class UrlDock(QDockWidget):
     def unload(self) -> None:
         self._unload_timer.stop()
         view, self.view = self.view, None
+        self.loaded_url = None
         if view is None:
             return
         self._stack.removeWidget(view)
@@ -356,7 +410,27 @@ class UrlDock(QDockWidget):
         if spec.url != old.url:
             self._show_address()
             if self.view is not None:
-                self.view.setUrl(QUrl(spec.url))
+                url, why = self.resolve(spec.url)
+                if url is None:
+                    self.unload()
+                    self._idle.setText(why or "This page can't load now.")
+                else:
+                    self.loaded_url = url
+                    self.view.setUrl(QUrl(url))
+
+    def recheck(self) -> None:
+        """A plugin page after its plugin changed: dropped if the plugin went down or moved,
+        loaded if it came back while the dock is showing."""
+        if not self.is_plugin:
+            return
+        url, why = self.resolve(self.spec.url)
+        if self.view is not None and url != self.loaded_url:
+            self.unload()
+        if url is None:
+            self._idle.setText(why or "This page can't load now.")
+        else:
+            self._idle.setText(IDLE)
+            self._maybe_load()
 
     # ---- pop-out ----
 
@@ -392,7 +466,7 @@ class AddDockDialog(QDialog):
         self.title.setPlaceholderText("Title, like Chat (the page's host if left empty)")
         self.url = QLineEdit()
         self.url.setPlaceholderText("https://… (a chat, an alerts page, the benchhud controls)")
-        self.problem = QLabel("That isn't a web address (http or https).")
+        self.problem = QLabel("That isn't a web address (http, https or plugin://).")
         self.problem.setProperty("cwRole", "danger")
         self.problem.hide()
         buttons = QDialogButtonBox(
@@ -437,6 +511,8 @@ class UrlDocks(QObject):
         self.on_new_dock: Callable[[UrlDock], None] | None = None
         #: While held, docks don't load their pages (see :meth:`hold`).
         self.held = False
+        #: Resolves ``plugin://`` URLs; the window sets it to follow its engine.
+        self.resolve: Resolver = no_engine
 
     def specs(self) -> list[DockSpec]:
         return [d.spec for d in self.docks.values()]
@@ -493,6 +569,7 @@ class UrlDocks(QObject):
     def _make(self, spec: DockSpec) -> UrlDock:
         d = UrlDock(spec, self._window, self._view_factory)
         d.can_load = lambda: not self.held
+        d.resolve = lambda url: self.resolve(url)
         d.remove_requested.connect(self.remove)
         self.docks[spec.id] = d
         if self._menu is not None and self._anchor is not None:
@@ -535,6 +612,11 @@ class UrlDocks(QObject):
             else:
                 d.set_spec(s)
         return made
+
+    def plugins_changed(self) -> None:
+        """The engine's plugins changed: plugin docks drop or load their pages to match."""
+        for d in self.docks.values():
+            d.recheck()
 
     def unload_all(self) -> None:
         for d in self.docks.values():

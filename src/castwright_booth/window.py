@@ -28,11 +28,11 @@ from .editor import SceneEditor
 from .engine import Engine
 from .layouts import LAYOUT_VERSION, LayoutSync
 from .panels import PanelWidget, TotalsPanel, make_panel
+from .plugins import PluginManager, plugin_dock_id, plugin_docks, resolve_plugin_url
 from .preview import PreviewPanel
 from .themes_ui import BoothThemes, ThemeDialog
-from .tokens import TokensDialog
 from .topbar import TopBar
-from .urldocks import UrlDocks, decode_state, encode_state
+from .urldocks import DockSpec, UrlDock, UrlDocks, decode_state, encode_state
 
 Area = Qt.DockWidgetArea
 
@@ -95,8 +95,9 @@ class MainWindow(QMainWindow):
         self.local = SettingsStore(self.settings)
         self.themes = themes
         self.engine: Engine | None = None
-        # Booth → API tokens… (booth#72), made the first time it's asked for.
-        self.tokens_dialog: TokensDialog | None = None
+        # Booth → Plugins… and API tokens… (booth#30, booth#72), made the first time it's
+        # asked for.
+        self.plugin_manager: PluginManager | None = None
         self.sync: LayoutSync | None = None
         self.editor = SceneEditor()
         self.preview = PreviewPanel()
@@ -117,6 +118,7 @@ class MainWindow(QMainWindow):
         self.url_docks = UrlDocks(self)
         self.url_docks.on_new_dock = self._follow_dock
         self.url_docks.changed.connect(self._layout_changed)
+        self.url_docks.resolve = self._resolve_url
         self._dock_hold = QTimer(self)
         self._dock_hold.setSingleShot(True)
         self._dock_hold.timeout.connect(self._release_docks)
@@ -158,6 +160,9 @@ class MainWindow(QMainWindow):
         elif body is not None:
             self.panels[p.id] = body
             dock.setWidget(body)
+            if p.id == "chat":
+                # Its "no provider" notice opens the plugin manager there (booth#30).
+                body.open_plugins = lambda: self.show_plugins("providers")
             if isinstance(body, TotalsPanel):
                 # A goal's Overlay… opens the scene editor's picker on its bar (booth#27).
                 body.goals.open_overlay = self.show_goal_overlay
@@ -285,6 +290,9 @@ class MainWindow(QMainWindow):
         obs = QAction("&Import from OBS…", self)
         obs.triggered.connect(self.import_from_obs)
         booth.addAction(obs)
+        plugins = QAction("&Plugins…", self)
+        plugins.triggered.connect(lambda: self.show_plugins())
+        booth.addAction(plugins)
         tokens = QAction("API &tokens…", self)
         tokens.triggered.connect(self.show_tokens)
         booth.addAction(tokens)
@@ -297,6 +305,9 @@ class MainWindow(QMainWindow):
         for p in PANELS:
             docks.addAction(self.docks[p.id].toggleViewAction())
         docks.addSeparator()
+        self.plugin_docks_menu = docks.addMenu("&Plugin docks")
+        self.plugin_docks_menu.setObjectName("plugin-docks-menu")
+        self._fill_plugin_docks()
         self.url_docks.attach_menu(docks)
         reset = QAction("&Reset layout", self)
         reset.triggered.connect(self.reset_layout)
@@ -313,15 +324,61 @@ class MainWindow(QMainWindow):
                 self, "Import from OBS", "Connect to an engine first: the import runs there."
             )
 
-    def show_tokens(self) -> TokensDialog:
-        """Booth → API tokens… (booth#72): one window, kept, following the current engine."""
-        if self.tokens_dialog is None:
-            self.tokens_dialog = TokensDialog(self)
-            self.tokens_dialog.set_engine(self.engine)
-        self.tokens_dialog.show()
-        self.tokens_dialog.raise_()
-        self.tokens_dialog.activateWindow()
-        return self.tokens_dialog
+    def show_plugins(self, tab: str = "plugins") -> PluginManager:
+        """Booth → Plugins… (booth#30): one window, kept, following the current engine."""
+        if self.plugin_manager is None:
+            self.plugin_manager = PluginManager(self)
+            self.plugin_manager.plugins.open_dock = self.open_plugin_dock
+            self.plugin_manager.set_engine(self.engine)
+        self.plugin_manager.show_tab(tab)
+        self.plugin_manager.show()
+        self.plugin_manager.raise_()
+        self.plugin_manager.activateWindow()
+        return self.plugin_manager
+
+    def show_tokens(self) -> PluginManager:
+        """Booth → API tokens… (booth#72): the plugin manager's API tokens tab."""
+        return self.show_plugins("tokens")
+
+    # ---- plugin docks ----
+
+    def _plugins(self) -> dict | None:
+        return self.engine.state.get("plugins") if self.engine is not None else None
+
+    def _resolve_url(self, url: str) -> tuple[str | None, str | None]:
+        return resolve_plugin_url(url, self._plugins())
+
+    def _fill_plugin_docks(self) -> None:
+        """Docks → Plugin docks: what the running plugins offer."""
+        menu = self.plugin_docks_menu
+        menu.clear()
+        offered = plugin_docks(self._plugins())
+        for pid, dock in offered:
+            name = (self._plugins() or {}).get(pid, {}).get("name") or pid
+            a = QAction(f"{name}: {dock['name']}", menu)
+            a.triggered.connect(lambda _=False, i=pid, d=dock: self.open_plugin_dock(i, d))
+            menu.addAction(a)
+        if not offered:
+            none = QAction("No running plugin offers a dock", menu)
+            none.setEnabled(False)
+            menu.addAction(none)
+        menu.addSeparator()
+        manage = QAction("Plugins…", menu)
+        manage.triggered.connect(lambda: self.show_plugins())
+        menu.addAction(manage)
+
+    def open_plugin_dock(self, pid: str, dock: dict) -> UrlDock:
+        """A plugin's dock as a URL dock holding its ``plugin://`` URL, so the layout keeps
+        the plugin, not its port. Shown and raised if it's open already."""
+        spec = DockSpec(plugin_dock_id(pid, dock["id"]), dock["url"], dock["name"])
+        d = self.url_docks.docks.get(spec.id)
+        if d is None:
+            d = self.url_docks.add(spec)
+        else:
+            d.set_spec(spec)
+        d.show()
+        d.raise_()
+        return d
 
     # ---- the engine ----
 
@@ -342,8 +399,10 @@ class MainWindow(QMainWindow):
         self.editor.set_engine(e)
         for panel in self.panels.values():
             panel.set_engine(e)
-        if self.tokens_dialog is not None:
-            self.tokens_dialog.set_engine(e)
+        if self.plugin_manager is not None:
+            self.plugin_manager.set_engine(e)
+        self._fill_plugin_docks()
+        self.url_docks.plugins_changed()
         self.use_layouts(sync)
         e.start()
 
@@ -366,7 +425,12 @@ class MainWindow(QMainWindow):
 
     def _engine_changed(self, change: str) -> None:
         e, s = self.engine, self.sync
-        if self.sender() is not e or e is None or s is None:
+        if self.sender() is not e or e is None:
+            return
+        if change in ("all", "plugins", "phase"):
+            self._fill_plugin_docks()
+            self.url_docks.plugins_changed()
+        if s is None:
             return
         if self.themes is not None and change in ("all", "themes"):
             self.themes.refresh(e)

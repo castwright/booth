@@ -67,8 +67,9 @@ def empty_state() -> dict[str, Any]:
         # Who provides what (castwright/castwright#238): slot (`chat.twitch`) → a plugin id,
         # `engine` or `off`. None until an engine that has providers answers.
         "providers": None,
-        # The engine's plugins by id ({id, name, state, reason, actions}), from
-        # `plugins.list` and `plugin.state`. None until an engine that has plugins answers.
+        # The engine's plugins by id: each `plugins.list` entry (state, reason, version,
+        # licence, mode, permissions, granted, provides, base_url, …) plus `actions`, kept
+        # up to date from `plugin.state`. None until an engine that has plugins answers.
         "plugins": None,
         # The extra API tokens ({id, scopes, created_ms}, no secrets) from the last `tokens`
         # event (castwright/castwright#309). None until one comes; the Tokens view asks itself.
@@ -659,39 +660,63 @@ class Engine(QObject):
             self.state["providers"] = slots
             self.changed.emit("providers")
 
+    @staticmethod
+    def _plugin_entry(p: dict[str, Any]) -> dict[str, Any]:
+        """One ``plugins.list`` entry as the booth keeps it: everything the engine sent (no
+        entry ever holds a secret), with ``name`` and ``actions`` always there."""
+        provides = p.get("provides")
+        actions = provides.get("actions") if isinstance(provides, dict) else None
+        out = dict(p)
+        out["name"] = p.get("name") if isinstance(p.get("name"), str) else p["id"]
+        out["actions"] = [a for a in actions or [] if isinstance(a, dict) and "id" in a]
+        return out
+
     def _take_plugins(self, result: Any) -> None:
         plugins = result.get("plugins") if isinstance(result, dict) else None
         if not isinstance(plugins, list):
             return
         out: dict[str, dict[str, Any]] = {}
         for p in plugins:
-            if not isinstance(p, dict) or not isinstance(p.get("id"), str):
-                continue
-            provides = p.get("provides")
-            actions = provides.get("actions") if isinstance(provides, dict) else None
-            out[p["id"]] = {
-                "id": p["id"],
-                "name": p.get("name") if isinstance(p.get("name"), str) else p["id"],
-                "state": p.get("state"),
-                "reason": p.get("reason"),
-                "actions": [a for a in actions or [] if isinstance(a, dict) and "id" in a],
-            }
+            if isinstance(p, dict) and isinstance(p.get("id"), str):
+                out[p["id"]] = self._plugin_entry(p)
         self.state["plugins"] = out
         self.changed.emit("plugins")
+
+    def take_plugins(self, result: Any) -> None:
+        """The whole list, as ``plugins.list`` and ``plugins.rescan`` answer with it."""
+        self._take_plugins(result)
+
+    def take_plugin(self, entry: Any) -> None:
+        """One plugin's entry, as ``plugins.enable`` and the other ``plugins.*`` calls answer
+        with it."""
+        plugins = self.state["plugins"]
+        if plugins is None or not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
+            return
+        plugins[entry["id"]] = self._plugin_entry(entry)
+        self.changed.emit("plugins")
+
+    def take_providers(self, result: Any) -> None:
+        """Every provider slot, as ``providers.set`` answers with them."""
+        self._take_providers(result)
 
     def _take_plugin_state(self, d: dict[str, Any]) -> None:
         plugins = self.state["plugins"]
         pid = d.get("id")
         if plugins is None or not isinstance(pid, str):
             return
-        if pid not in plugins or d.get("state") in PLUGIN_UP:
-            # New to this booth, or back up with what it offers this run: ask again.
-            self.call("plugins.list", ok=self._take_plugins)
         p = plugins.setdefault(pid, {"id": pid, "name": pid, "actions": []})
         p["state"], p["reason"] = d.get("state"), d.get("reason")
+        if isinstance(d.get("since"), str):
+            p["since"] = d["since"]
         if p["state"] not in PLUGIN_UP:
+            # What it offers is what it offered this run: nothing, once it's down.
             p["actions"] = []
+            p["provides"] = {}
+            p.pop("base_url", None)
         self.changed.emit("plugins")
+        # The rest of its entry may have changed too: what it offers now it's up, the
+        # permissions a new version asks for when it needs approval. State changes are rare.
+        self.call("plugins.list", ok=self._take_plugins)
 
     def send_chat(
         self,

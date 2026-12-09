@@ -15,8 +15,8 @@ After every change the engine sends a ``tokens`` event with the list (no secrets
 **The secret.** It's shown once, in :class:`SecretDialog`, with a Copy button. Nothing here
 logs it, writes it to settings or keeps it after that dialog closes.
 
-:class:`TokensPanel` is a plain panel so the plugin manager (booth#30) can host it as a tab;
-until then :class:`TokensDialog` holds it, from Booth → API tokens….
+:class:`TokensPanel` is a plain panel: the plugin manager (booth#30) hosts it as its API tokens
+tab, which Booth → API tokens… opens.
 """
 
 from __future__ import annotations
@@ -51,20 +51,22 @@ from .panels.base import PanelWidget, color, muted_label
 LIVE_SCOPE = "live:control"
 
 #: What a token can carry and what each allows, in the engine's order
-#: (``castwright_api::scopes::SCOPES``, less ``admin``, plus the one publish scope it takes
-#: today). Scopes marked "no routes yet" are accepted but reach nothing until their phase lands.
+#: (``castwright_api::scopes::SCOPES``, less ``admin``, plus the publish scopes it takes:
+#: ``events:publish:<platform>``).
 SCOPES: tuple[tuple[str, str], ...] = (
     ("state:read", "Read status, stats, program, audio, scenes and their stills"),
     ("data:read", "Read on-air data keys, and its own plugin.<id>.* keys"),
     ("data:write:own", "Write keys under plugin.<id>.*, where <id> is this token's id"),
-    ("chat:publish", "Publish to the chat stream (no routes yet)"),
-    ("chat:read", "Read the chat stream (no routes yet)"),
+    ("chat:publish", "Publish to the chat stream"),
+    ("chat:read", "Read the chat stream"),
     ("events:read", "Read stream events, goals, credits and the overlay pages"),
     ("events:publish:external", "Send stream events in through POST /stream-events"),
-    ("actions:provide", "Offer actions (no routes yet)"),
-    ("actions:invoke", "Call other plugins' actions (no routes yet)"),
-    ("sources:provide", "Offer browser sources (no routes yet)"),
-    ("docks:provide", "Offer booth docks (no routes yet)"),
+    ("events:publish:twitch", "Publish Twitch stream events (needs the events slot)"),
+    ("events:publish:youtube", "Publish YouTube stream events (needs the events slot)"),
+    ("actions:provide", "Offer actions"),
+    ("actions:invoke", "Call other plugins' actions"),
+    ("sources:provide", "Offer browser sources"),
+    ("docks:provide", "Offer booth docks"),
     ("scenes:switch", "Put scenes on program and pick the stream type"),
     ("scenes:edit", "Read and change scenes in the editor"),
     (LIVE_SCOPE, "Go live and end the stream"),
@@ -405,24 +407,3 @@ class TokensPanel(PanelWidget):
             ok=lambda _r: self.refresh(),
             err=lambda why: self.status.setText(f"Couldn't revoke {token_id}: {why}"),
         )
-
-
-class TokensDialog(QDialog):
-    """Booth → API tokens…: the panel in a window of its own, until the plugin manager
-    (booth#30) gives it a tab."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("API tokens")
-        self.resize(620, 380)
-        col = QVBoxLayout(self)
-        col.setContentsMargins(0, 0, 0, 0)
-        self.panel = TokensPanel(self)
-        col.addWidget(self.panel)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        buttons.rejected.connect(self.reject)
-        buttons.setContentsMargins(8, 0, 8, 8)
-        col.addWidget(buttons)
-
-    def set_engine(self, engine: Any) -> None:
-        self.panel.set_engine(engine)
