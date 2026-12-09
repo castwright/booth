@@ -548,6 +548,15 @@ class ChatPanel(PanelWidget):
         props = params.get("properties") if isinstance(params, dict) else None
         return isinstance(props, dict) and "platform" in props
 
+    @staticmethod
+    def _platform_values(action: dict[str, Any]) -> list[Any]:
+        """The values `chat.send`'s `platform` param allows, if its schema lists them."""
+        params = action.get("params")
+        props = params.get("properties") if isinstance(params, dict) else None
+        platform = props.get("platform") if isinstance(props, dict) else None
+        values = platform.get("enum") if isinstance(platform, dict) else None
+        return values if isinstance(values, list) else []
+
     def _targets(self) -> list[tuple[str, str]]:
         """What the reply box can send to: (target, label). Empty when nothing can."""
         mine = {p: pid for p, pid in self._providers().items() if self._send_action(pid)}
@@ -631,10 +640,16 @@ class ChatPanel(PanelWidget):
             mine = {p: pid for p, pid in mine.items() if p == target}
         calls: list[tuple[str, dict[str, Any]]] = []
         for pid in dict.fromkeys(mine.values()):
-            params: dict[str, Any] = {"text": text}
-            if target != TARGET_BOTH and self._takes_platform(self._send_action(pid) or {}):
-                params["platform"] = target
-            calls.append((pid, params))
+            action = self._send_action(pid) or {}
+            if not self._takes_platform(action):
+                calls.append((pid, {"text": text}))
+                continue
+            platforms = [p for p, owner in mine.items() if owner == pid]
+            if len(platforms) > 1 and TARGET_BOTH in self._platform_values(action):
+                platforms = [TARGET_BOTH]
+            # A schema that takes `platform` needs one (#82): the target, the single platform
+            # this plugin provides, `both`, or else one call per platform.
+            calls.extend((pid, {"text": text, "platform": p}) for p in platforms)
         if not calls:
             return
         self._sending = True
