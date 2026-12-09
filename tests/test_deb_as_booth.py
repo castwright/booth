@@ -58,7 +58,9 @@ def test_control_takes_over_from_the_old_package(script):
     f = fields(script.rewrite_control(CONTROL))
     assert f["Package"] == "castwright-booth"
     assert f["Conflicts"] == f["Replaces"] == f["Provides"] == "castwright-desk"
-    assert f[script.ENGINE_RELATION] == "castwright-engine"
+    # Briefcase's own dependencies stay; the engine joins them.
+    assert f["Depends"].split(", ")[-1] == "castwright-engine"
+    assert f["Depends"].startswith("libc6")
     # Everything else is Briefcase's, untouched.
     assert f["Version"] == "0.1.0-1~ubuntu-resolute"
     assert f["Maintainer"] == "Aaron Cupp <mrcupp@mrcupp.com>"

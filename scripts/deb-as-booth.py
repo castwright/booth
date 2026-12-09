@@ -8,7 +8,7 @@ Wayland app id the bench's KWin rule matches. So the package is renamed here,
 after `briefcase package`:
 
 - Package: castwright-booth, which Conflicts with, Replaces and Provides
-  castwright-desk, and Recommends castwright-engine. `apt install
+  castwright-desk, and Depends on castwright-engine. `apt install
   ./castwright-booth_*.deb` removes the old package (the Tauri desk's, or a
   booth .deb from before this) and takes over its files.
 - The command is /usr/bin/castwright-booth. /usr/bin/castwright-desk stays as a
@@ -39,12 +39,11 @@ from pathlib import Path
 OLD = "castwright-desk"
 NEW = "castwright-booth"
 
-# The booth runs no media; it needs an engine to control. castwright/castwright
-# releases don't carry the castwright-engine .deb yet, so it's a Recommends:
-# apt installs it when it can find it and carries on when it can't. Make this
-# "Depends" once the engine's releases ship the package.
+# The booth runs no media; it needs an engine to control. Every castwright/castwright
+# release carries the castwright-engine .deb (castwright/castwright#342), so the
+# booth depends on it: install both .debs in one apt command. Briefcase writes
+# its own Depends (libc, libpython), so the engine is added to that line.
 ENGINE = "castwright-engine"
-ENGINE_RELATION = "Recommends"
 
 
 def rewrite_control(text: str) -> str:
@@ -56,19 +55,24 @@ def rewrite_control(text: str) -> str:
             out.append(f"Provides: {OLD}")
             out.append(f"Conflicts: {OLD}")
             out.append(f"Replaces: {OLD}")
-            out.append(f"{ENGINE_RELATION}: {ENGINE}")
+        elif line.startswith("Depends:"):
+            if ENGINE in line:
+                raise SystemExit(f"control already has {line!r}; merge it by hand")
+            out.append(f"{line.rstrip()}, {ENGINE}")
         elif line.split(":", 1)[0] in {
             "Provides",
             "Conflicts",
             "Replaces",
             "Breaks",
-            ENGINE_RELATION,
+            "Recommends",
         }:
             raise SystemExit(f"control already has {line!r}; merge it by hand")
         else:
             out.append(line)
     if f"Package: {NEW}" not in out:
         raise SystemExit("control has no Package field")
+    if not any(line.startswith("Depends:") for line in out):
+        out.append(f"Depends: {ENGINE}")
     return "\n".join(out) + "\n"
 
 
