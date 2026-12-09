@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Have Apple notarize a signed Castwright.app or .dmg, and staple the ticket to it.
+# Have Apple notarize a signed Castwright Booth.app or .dmg, and staple the ticket to it.
 #
-#   scripts/macos-notarize.sh build/.../Castwright.app   # zipped to submit, app stapled
+#   scripts/macos-notarize.sh build/.../Castwright Booth.app   # zipped to submit, app stapled
 #   scripts/macos-notarize.sh dist/Castwright-0.2.0.dmg
 #
 # A release does both, app first: the image's ticket doesn't travel with an

@@ -8,9 +8,9 @@ Wayland app id the bench's KWin rule matches. So the package is renamed here,
 after `briefcase package`:
 
 - Package: castwright-booth, which Conflicts with, Replaces and Provides
-  castwright-desk. `apt install ./castwright-booth_*.deb` removes the old
-  package (the Tauri desk's, or a booth .deb from before this) and takes over
-  its files.
+  castwright-desk, and Recommends castwright-engine. `apt install
+  ./castwright-booth_*.deb` removes the old package (the Tauri desk's, or a
+  booth .deb from before this) and takes over its files.
 - The command is /usr/bin/castwright-booth. /usr/bin/castwright-desk stays as a
   symlink to it, for benchhud and scripts that call the old name.
 - The doc folder and man page follow the package name; the man page keeps a
@@ -39,6 +39,13 @@ from pathlib import Path
 OLD = "castwright-desk"
 NEW = "castwright-booth"
 
+# The booth runs no media; it needs an engine to control. castwright/castwright
+# releases don't carry the castwright-engine .deb yet, so it's a Recommends:
+# apt installs it when it can find it and carries on when it can't. Make this
+# "Depends" once the engine's releases ship the package.
+ENGINE = "castwright-engine"
+ENGINE_RELATION = "Recommends"
+
 
 def rewrite_control(text: str) -> str:
     """The control file, renamed, taking over from the old package."""
@@ -49,7 +56,14 @@ def rewrite_control(text: str) -> str:
             out.append(f"Provides: {OLD}")
             out.append(f"Conflicts: {OLD}")
             out.append(f"Replaces: {OLD}")
-        elif line.split(":", 1)[0] in {"Provides", "Conflicts", "Replaces", "Breaks"}:
+            out.append(f"{ENGINE_RELATION}: {ENGINE}")
+        elif line.split(":", 1)[0] in {
+            "Provides",
+            "Conflicts",
+            "Replaces",
+            "Breaks",
+            ENGINE_RELATION,
+        }:
             raise SystemExit(f"control already has {line!r}; merge it by hand")
         else:
             out.append(line)

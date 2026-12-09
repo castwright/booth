@@ -8,8 +8,16 @@ It took over from the web-based Tauri desk, which is retired.
 
 Every [release](https://github.com/castwright/booth/releases) has the installers and a `SHA256SUMS` for them:
 
-- **Linux** — a `.deb` for Ubuntu 26.04 (amd64): `sudo apt install ./castwright-*.deb`
-- **macOS** — a universal (Apple silicon and Intel) `.dmg`, macOS 13 or newer. It's signed with a Developer ID and notarized, so it opens like any other app. v0.1.0 came before that and needs right-click → Open the first time.
+- **Linux** — `castwright-booth_<version>-1~ubuntu-resolute_amd64.deb`, for Ubuntu 26.04 (amd64):
+
+  ```bash
+  sudo apt install ./castwright-booth_*.deb
+  ```
+
+  It installs `/usr/bin/castwright-booth`, keeps `/usr/bin/castwright-desk` as a link to it, and adds Castwright Booth to the app menu. It recommends the `castwright-engine` package, so apt pulls the engine in when it can find it; otherwise install the engine from a [castwright release](https://github.com/castwright/castwright/releases).
+- **macOS** — `castwright-booth-<version>.dmg`, universal (Apple silicon and Intel), macOS 13 or newer. Drag **Castwright Booth.app** to Applications. It's signed with a Developer ID and notarized, so it opens like any other app. v0.1.0 came before that: its app is `Castwright.app` and needs right-click → Open the first time.
+
+The booth runs no media itself, so it needs an engine to connect to, on this machine or another.
 
 Check a download before you install it:
 

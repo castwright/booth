@@ -8,7 +8,7 @@ and ELF file under PySide6 in a built app and fails on any link to a library
 the wheels ship (a Qt framework, libQt6*, FFmpeg, ICU, pyside, shiboken) that
 isn't in the bundle any more.
 
-    scripts/check-qt-links.py build/castwright-desk/macos/app/Castwright.app
+    scripts/check-qt-links.py "build/castwright-desk/macos/app/Castwright Booth.app"
     scripts/check-qt-links.py build/castwright-desk/ubuntu/resolute
 
 macOS reads links with otool; Linux reads DT_NEEDED straight from the ELF
