@@ -180,6 +180,21 @@ def test_local_token_reads_where_the_engine_keeps_it(tmp_path):
     assert ov.local_token({}, home=tmp_path / "nobody") is None
 
 
+def test_local_token_on_macos_reads_application_support_first(tmp_path):
+    home = tmp_path / "home"
+    new = home / "Library/Application Support/castwright"
+    new.mkdir(parents=True)
+    (new / "overlay-token").write_text("mac")
+    assert ov.local_token({"HOME": str(home)}, platform="darwin") == "mac"
+    # Not looked at elsewhere.
+    assert ov.local_token({"HOME": str(home)}, platform="linux") is None
+    # An older engine's folder still works.
+    (new / "overlay-token").unlink()
+    (home / ".local/state/castwright").mkdir(parents=True)
+    (home / ".local/state/castwright/overlay-token").write_text("old")
+    assert ov.local_token({"HOME": str(home)}, platform="darwin") == "old"
+
+
 class FakeHttpEngine:
     """Answers ``http`` the way the engine does, synchronously."""
 

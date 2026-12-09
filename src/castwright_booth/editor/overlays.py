@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -206,10 +207,17 @@ def redact(text: str, *tokens: str) -> str:
 # ---- the overlay token ----
 
 
-def local_token(env: Mapping[str, str] | None = None, home: Path | None = None) -> str | None:
+def local_token(
+    env: Mapping[str, str] | None = None,
+    home: Path | None = None,
+    platform: str | None = None,
+) -> str | None:
     """The overlay token where an engine on this machine keeps it, as the engine reads it
-    (``castwright_engine::api_token``), or None. Never makes one."""
+    (``castwright_engine::api_token`` and ``castwright_core::paths``), or None. Never makes
+    one. On macOS a new engine keeps it in ``~/Library/Application Support/castwright``; an
+    older one in ``~/.local/state/castwright``, which it keeps using while it exists."""
     env = os.environ if env is None else env
+    platform = sys.platform if platform is None else platform
     t = (env.get("CASTWRIGHT_OVERLAY_TOKEN") or "").strip()
     if t:
         return t
@@ -225,6 +233,8 @@ def local_token(env: Mapping[str, str] | None = None, home: Path | None = None) 
             paths.append(Path(state) / "castwright" / "overlay-token")
         h = home if home is not None else (Path(env["HOME"]) if env.get("HOME") else None)
         if h is not None:
+            if platform == "darwin":
+                paths.append(h / "Library" / "Application Support" / "castwright" / "overlay-token")
             paths.append(h / ".local" / "state" / "castwright" / "overlay-token")
     for p in paths:
         try:
