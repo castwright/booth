@@ -162,11 +162,30 @@ jobs:
           dpkg -i old-desk.deb
           dpkg -s castwright-desk | grep -E "^Status|^Version"
 
+      # The booth depends on castwright-engine, which no apt archive has: take the
+      # .deb from the newest castwright/castwright release that carries one
+      # (castwright/castwright#342), checked against its SHA256SUMS.
+      - name: Download the castwright-engine .deb
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl jq
+          api=https://api.github.com/repos/castwright/castwright/releases?per_page=50
+          urls=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$api" | jq -r '
+            [.[] | select(.draft | not) | select(any(.assets[]; .name | test("^castwright-engine_.*_amd64[.]deb$")))][0]
+            | .assets[] | select(.name | test("^castwright-engine_.*_amd64[.]deb$|^SHA256SUMS$")) | .browser_download_url')
+          [ -n "$urls" ] || { echo "no castwright release carries the engine .deb"; exit 1; }
+          mkdir -p engine
+          for u in $urls; do curl -fsSL -o "engine/$(basename "$u")" "$u"; done
+          (cd engine && sha256sum --check --ignore-missing SHA256SUMS)
+          ls -l engine
+
       # The bench's command: apt replaces castwright-desk with no --reinstall.
       - name: apt install the package over it
         run: |
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y ./dist/*.deb
+          DEBIAN_FRONTEND=noninteractive apt-get install -y ./engine/castwright-engine_*.deb ./dist/*.deb
+          dpkg -s castwright-engine | grep -E "^Status|^Version"
           if dpkg -s castwright-desk 2>/dev/null | grep -q "^Status: install ok installed"; then
             echo "castwright-desk is still installed"; exit 1
           fi
