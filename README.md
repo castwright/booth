@@ -8,7 +8,7 @@ It took over from the web-based Tauri desk, which is retired.
 
 Every [release](https://github.com/castwright/booth/releases) has the installers and a `SHA256SUMS` for them:
 
-- **Linux** — `castwright-booth_<version>-1~ubuntu-resolute_amd64.deb`, for Ubuntu 26.04 (amd64):
+- **Linux** — `castwright-booth_<version>-1.ubuntu-resolute_amd64.deb`, for Ubuntu 26.04 (amd64):
 
   ```bash
   sudo apt install ./castwright-booth_*.deb
