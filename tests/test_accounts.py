@@ -377,6 +377,100 @@ def test_streamelements_off(rig):
     assert button(p, "streamelements").isHidden()
 
 
+# ---- Streamlabs (booth#96, castwright/castwright#433) ----
+
+SL_LOGIN = "castwright-engine streamlabs-login"
+
+
+def sl(**s):
+    return {"units": {}, "platforms": {"streamlabs": s}}
+
+
+def test_streamlabs_from_an_engine_without_it(rig):
+    p = start(rig, se(state="live", signed_in=True))
+    assert text(p, "streamlabsSignInState") == "Not reported by this engine"
+    assert "castwright/castwright#433" in text(p, "streamlabsSignInDetail")
+    assert text(p, "slSocketState") == "Not running"
+    assert text(p, "slTipsState") == "None"
+    assert button(p, "streamlabs").isHidden()
+    # StreamElements next to it is unaffected.
+    assert text(p, "seSocketState") == "Connected"
+
+
+def test_streamlabs_not_signed_in_points_to_its_command(rig):
+    p = start(
+        rig,
+        sl(state="waiting", signed_in=False, message="no Streamlabs token", tips=0, tests=0),
+    )
+    assert text(p, "streamlabsSignInState") == "Not signed in"
+    assert level(p, "streamlabsSignInState") == "warning"
+    assert SL_LOGIN in text(p, "streamlabsSignInDetail")
+    assert text(p, "slSocketState") == "Waiting for a token"
+    assert not se_shown(p, "slSocketDetail")
+    assert button(p, "streamlabs").isHidden()
+
+
+def test_streamlabs_refused_token_says_to_store_a_new_one(rig):
+    why = "Streamlabs refused the token; store a new one (Authentication error)"
+    p = start(rig, sl(state="waiting", signed_in=True, message=why, restarts=1))
+    assert text(p, "streamlabsSignInState") == "Streamlabs refused the token"
+    assert level(p, "streamlabsSignInState") == "danger"
+    detail = text(p, "streamlabsSignInDetail")
+    assert "Authentication error" in detail
+    assert SL_LOGIN in detail
+    assert text(p, "slSocketDetail") == "1 reconnect"
+    assert button(p, "streamlabs").isHidden()
+
+
+def test_streamlabs_live_with_counts_and_no_channel(rig):
+    p = start(rig, sl(state="connecting", signed_in=True, tips=0, tests=0, ignored=0))
+    assert text(p, "slSocketState") == "Connecting"
+    rig.send(
+        {
+            "event": "status",
+            "data": sl(state="live", signed_in=True, tips=2, tests=1, ignored=7, restarts=0),
+        }
+    )
+    assert text(p, "streamlabsSignInState") == "Signed in"
+    assert level(p, "streamlabsSignInState") == "ok"
+    assert not se_shown(p, "streamlabsSignInDetail"), "Streamlabs has no channel id"
+    assert text(p, "slSocketState") == "Connected"
+    assert level(p, "slSocketState") == "ok"
+    assert text(p, "slTipsState") == "2 tips · 1 test"
+    assert text(p, "slTipsDetail") == "7 relayed events ignored"
+
+
+def test_streamlabs_offline_retrying(rig):
+    p = start(
+        rig,
+        sl(
+            state="offline",
+            signed_in=True,
+            message="Streamlabs closed the socket",
+            retry_in_ms=8000,
+            restarts=3,
+            tips=1,
+            tests=0,
+            ignored=1,
+        ),
+    )
+    assert text(p, "slSocketState") == "Reconnecting in 8 s"
+    assert level(p, "slSocketState") == "warning"
+    assert text(p, "slSocketDetail") == "Streamlabs closed the socket · 3 reconnects"
+    assert text(p, "slTipsDetail") == "1 relayed event ignored"
+    assert text(p, "streamlabsSignInState") == "Signed in"
+
+
+def test_streamlabs_off(rig):
+    off = "Twitch, YouTube, StreamElements and Streamlabs are off on this engine"
+    p = start(rig, sl(state="off", disabled=True, signed_in=False, message=off))
+    assert text(p, "streamlabsSignInState") == "Off on this engine"
+    assert text(p, "streamlabsSignInDetail") == off
+    assert text(p, "slSocketState") == "Off"
+    assert text(p, "slTipsState") == "None"
+    assert button(p, "streamlabs").isHidden()
+
+
 # ---- Twitch sign-in from the booth ----
 
 WAITING = {
