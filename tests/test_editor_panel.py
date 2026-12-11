@@ -693,3 +693,25 @@ def test_layers_and_transform_go_under_the_canvas_when_the_editor_is_tall_and_na
     # One over the other, beside it.
     assert ed.layers.mapTo(ed, ed.layers.rect().topLeft()).x() > ed.canvas.width()
     assert ed.props_scroll.mapTo(ed, ed.props_scroll.rect().topLeft()).y() > ed.layers.height()
+
+
+# ---- camera controls (castwright#439) ----
+
+
+def test_a_camera_item_shows_its_controls_and_others_dont(ed, qtbot):
+    from test_camera_controls import FakePixy
+
+    ed.sock.cfg["sources"][0].update({"id": "pixy", "kind": "v4l2", "device": "/dev/video0"})
+    ed.sock.cfg["scenes"][0]["items"][0]["source"] = "pixy"
+    ed.sock.cfg["sizes"] = {"pixy": [1280, 720]}
+    pixy = FakePixy()
+    ed.camera.set_backend(pixy.get, pixy.post)
+    ed.refresh()
+    qtbot.waitUntil(lambda: not ed._reading)
+    ed.select(0)
+    assert not ed.camera.isHidden()
+    assert ed.camera.source == "pixy"
+    ed.select(1)
+    assert ed.camera.isHidden(), "a colour source has no camera"
+    ed.select(None)
+    assert ed.camera.isHidden()

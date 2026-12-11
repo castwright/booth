@@ -62,6 +62,7 @@ from ..engine import OPEN, Engine
 from . import filters as fl
 from . import geometry as g
 from . import ops
+from .camera import CameraControls, engine_backend
 from .canvas import EditorCanvas
 from .model import (
     ANCHORS,
@@ -69,6 +70,7 @@ from .model import (
     Config,
     Item,
     Scene,
+    camera_source,
     crop_of,
     find,
     has_picture,
@@ -615,6 +617,9 @@ class SceneEditor(QWidget):
         self._reading = False
         if engine is not None:
             engine.changed.connect(self._engine_changed)
+            self.camera.set_backend(*engine_backend(engine))
+        else:
+            self.camera.set_backend(None, None)
         self.refresh()
 
     @property
@@ -630,6 +635,8 @@ class SceneEditor(QWidget):
             self.refresh()
         elif change == "program":
             self.render()
+        elif change == "controls" and self.engine is not None:
+            self.camera.take_event(self.engine.state.get("source_controls") or {})
         elif change == "imported" and self.obs_dialog is None and self.engine is not None:
             # Someone else's import: say so, as the scenes change under the editor.
             d = self.engine.state.get("obs_import") or {}
@@ -1330,6 +1337,9 @@ class SceneEditor(QWidget):
         self.filters_col = QVBoxLayout(self.filters_box)
         self.filters_col.setContentsMargins(0, 0, 0, 0)
         c.addWidget(self.filters_box)
+        # The camera behind the item, when it's one with controls (castwright#439).
+        self.camera = CameraControls()
+        c.addWidget(self.camera)
         c.addStretch(1)
 
     def _render_props(self) -> None:
@@ -1339,6 +1349,7 @@ class SceneEditor(QWidget):
             for w in (self.remove_box_btn, self.form, self.filters_heading, self.filters_box):
                 w.hide()
             self._filters_key = None
+            self.camera.show_source(None)
             return
         label = item_label(item, cfg)
         if not has_picture(item, cfg):
@@ -1348,8 +1359,10 @@ class SceneEditor(QWidget):
             for w in (self.form, self.filters_heading, self.filters_box):
                 w.hide()
             self._filters_key = None
+            self.camera.show_source(None)
             return
         self.remove_box_btn.hide()
+        self.camera.show_source(camera_source(item, cfg))
         self.form.show()
         self.filters_heading.show()
         self.filters_box.show()
