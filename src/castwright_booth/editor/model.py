@@ -84,3 +84,15 @@ def has_picture(item: Item, cfg: Config) -> bool:
         return True
     src = find(cfg.get("sources", []), item.get("source"))
     return src is None or source_has_picture(src)
+
+
+#: Source kinds whose camera has controls the engine can set (castwright#439).
+CAMERA_KINDS = ("v4l2",)
+
+
+def camera_source(item: Item, cfg: Config) -> str | None:
+    """The id of the camera behind ``item``, if it's a source kind with controls."""
+    src = find(cfg.get("sources", []), item.get("source"))
+    if src is not None and src.get("kind") in CAMERA_KINDS:
+        return src["id"]
+    return None

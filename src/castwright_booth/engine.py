@@ -78,6 +78,7 @@ def empty_state() -> dict[str, Any]:
         "layout_changed": None,
         # The active stream type's layout key: shown instead of the profile's while set.
         "stream_type_layout": None,
+        "source_controls": None,
         # Stream events (Phase 2d): this stream's events, oldest first, and its totals.
         "stream": empty_stream(),
         # The alert queue (castwright/castwright#278): `paused`, `queued` and the alert on
@@ -542,6 +543,10 @@ class Engine(QObject):
             self.call("catalog.get", ok=self._take_catalog)
             # An edit can add or remove an audio source, and with it a mixer strip.
             self.call("audio.get", ok=self._take_audio)
+        elif event == "source.controls":
+            # Someone set a camera's controls (castwright#439).
+            s["source_controls"] = d
+            self.changed.emit("controls")
         elif event == "import.obs.applied":
             # An OBS collection came in (booth#58); its scene.edited refreshes the scenes.
             s["obs_import"] = d
