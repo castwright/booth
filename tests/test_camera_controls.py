@@ -205,3 +205,64 @@ def test_a_camera_that_cant_be_read_says_so(qtbot):
 def test_no_source_hides_it(cam):
     cam.show_source(None)
     assert cam.isHidden()
+
+
+# ---- a Mevo (castwright#444) ----
+
+MEVO: list[dict[str, Any]] = [
+    {
+        "id": "ev_correction", "name": "Exposure compensation", "group": "Picture",
+        "type": "int", "min": -30, "max": 30, "step": 1, "default": 0, "value": -6,
+        "decimals": 1, "unit": "EV",
+    },
+    {
+        "id": "zoom", "name": "Zoom", "group": "Framing", "type": "int", "min": 100,
+        "max": 300, "step": 1, "default": 100, "value": 150, "unit": "%",
+    },
+    {
+        "id": "battery", "name": "Battery", "group": "Status", "type": "int", "min": 0,
+        "max": 100, "step": 1, "value": 81, "read_only": True, "unit": "%",
+    },
+]  # fmt: skip
+
+
+def mevo_widget(qtbot, controls):
+    sent: list[tuple[dict[str, int], bool]] = []
+
+    def get(source, ok, err):
+        ok({"source": "mevo", "controls": copy.deepcopy(controls)})
+
+    def post(source, values, save, ok, err):
+        sent.append((dict(values), save))
+        ok({"source": "mevo", "controls": copy.deepcopy(controls)})
+
+    w = CameraControls()
+    qtbot.addWidget(w)
+    w.set_backend(get, post)
+    w.show_source("mevo")
+    return w, sent
+
+
+def test_tenths_show_as_decimals_with_their_unit(qtbot):
+    w, sent = mevo_widget(qtbot, MEVO)
+    ev = find(w, QSpinBox, "camera-ev_correction-value")
+    assert ev.text() == "-0.6 EV"
+    assert find(w, QSpinBox, "camera-zoom-value").text() == "150 %"
+    ev.setFocus()
+    ev.selectAll()
+    QTest.keyClicks(ev, "1.2")
+    QTest.keyClick(ev, Qt.Key.Key_Return)
+    assert sent[-1] == ({"ev_correction": 12}, True), "typed 1.2 EV is kept as 12 tenths"
+
+
+def test_status_is_read_only_and_reset_leaves_it_alone(qtbot):
+    w, sent = mevo_widget(qtbot, MEVO)
+    assert not find(w, QSlider, "camera-battery").isEnabled()
+    w.reset()
+    assert sent[-1] == ({"ev_correction": 0, "zoom": 100}, True)
+
+
+def test_a_held_mevo_shows_its_status_and_says_why(qtbot):
+    w, _ = mevo_widget(qtbot, [MEVO[2]])
+    assert w.reset_btn.isHidden()
+    assert "another app holds its controls" in w.note.text()

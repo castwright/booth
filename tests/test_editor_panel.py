@@ -715,3 +715,16 @@ def test_a_camera_item_shows_its_controls_and_others_dont(ed, qtbot):
     assert ed.camera.isHidden(), "a colour source has no camera"
     ed.select(None)
     assert ed.camera.isHidden()
+
+
+def test_a_mevo_stream_is_a_camera_and_a_plain_stream_isnt(ed, qtbot):
+    from castwright_booth.editor.model import camera_source
+
+    cfg = {
+        "sources": [
+            {"id": "mevo", "kind": "srt", "uri": "srt://192.168.7.33:4201", "camera": "mevo"},
+            {"id": "relay", "kind": "srt", "uri": "srt://192.168.7.33:4201"},
+        ]
+    }
+    assert camera_source({"source": "mevo"}, cfg) == "mevo"
+    assert camera_source({"source": "relay"}, cfg) is None

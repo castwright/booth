@@ -63,13 +63,46 @@ def engine_backend(engine: Any) -> tuple[Getter, Setter]:
     return get, post
 
 
+class _ScaledSpin(QSpinBox):
+    """A number box for a value kept in tenths or hundredths: -6 shows as -0.6."""
+
+    def __init__(self, decimals: int) -> None:
+        super().__init__()
+        self.decimals = decimals
+        self.scale = 10**decimals
+
+    def textFromValue(self, v: int) -> str:
+        return f"{v / self.scale:.{self.decimals}f}"
+
+    def valueFromText(self, text: str) -> int:
+        try:
+            return round(float(text.replace(self.suffix(), "").strip()) * self.scale)
+        except ValueError:
+            return self.value()
+
+    def validate(self, text: str, pos: int):  # type: ignore[override]
+        from PySide6.QtGui import QValidator
+
+        body = text.replace(self.suffix(), "").strip()
+        if body in ("", "-", "+", ".", "-.", "+."):
+            return QValidator.State.Intermediate, text, pos
+        try:
+            float(body)
+        except ValueError:
+            return QValidator.State.Invalid, text, pos
+        return QValidator.State.Acceptable, text, pos
+
+
 class _Int:
     """A slider and a number box that follow each other."""
 
     def __init__(self, c: dict[str, Any], send: Callable[[int, bool], None]) -> None:
         self.send = send
         self.slider = QSlider(Qt.Orientation.Horizontal)
-        self.box = QSpinBox()
+        decimals = int(c.get("decimals") or 0)
+        self.box = _ScaledSpin(decimals) if decimals else QSpinBox()
+        if c.get("unit"):
+            self.box.setSuffix(f" {c['unit']}")
         step = max(1, int(c.get("step", 1)))
         for w in (self.slider, self.box):
             w.setRange(int(c["min"]), int(c["max"]))
@@ -213,6 +246,14 @@ class CameraControls(QWidget):
             return
         self.note.hide()
         self._update(controls)
+        if all(c.get("read_only") for c in controls):
+            # A Mevo held by its own app answers with its status only (castwright#444).
+            self.reset_btn.hide()
+            self.note.setText(
+                "Only the camera's status for now: another app holds its controls. "
+                "Close it there to change settings here."
+            )
+            self.note.show()
 
     def _failed(self, src: str, msg: str) -> None:
         if src != self.source:
