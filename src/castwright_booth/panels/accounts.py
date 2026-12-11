@@ -14,6 +14,10 @@
   and ignored events it has seen. There's no sign-in from the booth: the token is pasted on
   the engine's machine with ``castwright-engine streamelements-login``, so the card says
   that instead of offering a button.
+- **Streamlabs** (booth#96): the same card, from ``status.platforms.streamlabs``
+  (castwright/castwright#433), signed in on the engine's machine with ``castwright-engine
+  streamlabs-login``. Streamlabs has no channel id to show, and it relays more than Twitch, so
+  its ignored events are just "relayed events".
 - The **relay**: shown once the engine reports it (castwright/castwright#243); until then it
   says so.
 
@@ -97,6 +101,7 @@ PLATFORMS = (
 )
 #: Signed in on the engine's machine only, so it isn't in :data:`PLATFORMS`.
 STREAMELEMENTS = Platform("streamelements", "StreamElements", "StreamElements")
+STREAMLABS = Platform("streamlabs", "Streamlabs", "Streamlabs")
 PLATFORM = {p.id: p for p in PLATFORMS}
 
 
@@ -356,8 +361,7 @@ def youtube_counts_line(live: Any) -> Line:
     )
 
 
-SE_LOGIN = "castwright-engine streamelements-login"
-SE_SOCKET_WORDS = {
+SOCKET_WORDS = {
     "waiting": ("Waiting for a token", "warning"),
     "connecting": ("Connecting", "warning"),
     "live": ("Connected", "ok"),
@@ -366,45 +370,73 @@ SE_SOCKET_WORDS = {
 }
 
 
-def streamelements_status(status: Any) -> dict[str, Any]:
-    return platform_status(status, "streamelements")
+@dataclass(frozen=True)
+class TipSocket:
+    """A tip service the engine reads over its own socket, signed in on the engine's machine:
+    StreamElements or Streamlabs. Its card reads ``status.platforms.<platform.id>``."""
+
+    platform: Platform
+    #: The command that stores its token, on the engine's machine.
+    login: str
+    #: The engine issue that added it, for an engine from before.
+    issue: str
+    #: What its ignored events are, one and many.
+    ignored: tuple[str, str]
 
 
-def streamelements_sign_in(status: Any) -> SignIn:
-    """StreamElements' sign-in, from ``status.platforms.streamelements``: ``signed_in`` says a
-    token is stored; ``state: waiting`` with one stored means StreamElements refused it. It
-    never has a button: the token goes in on the engine's machine."""
-    se = streamelements_status(status)
-    if not se:
-        return SignIn(Line("Not reported by this engine", None, "Needs castwright/castwright#227"))
-    if se.get("disabled") or se.get("state") == "off":
-        return SignIn(Line("Off on this engine", None, se.get("message") or ""))
-    how = f"Sign in on the engine's machine: {SE_LOGIN}"
-    if se.get("signed_in") is not True:
+SE = TipSocket(
+    STREAMELEMENTS,
+    "castwright-engine streamelements-login",
+    "castwright/castwright#227",
+    ("relayed Twitch event", "relayed Twitch events"),
+)
+SL = TipSocket(
+    STREAMLABS,
+    "castwright-engine streamlabs-login",
+    "castwright/castwright#433",
+    ("relayed event", "relayed events"),
+)
+
+
+def tip_socket_sign_in(src: TipSocket, status: Any) -> SignIn:
+    """The sign-in, from ``status.platforms.<id>``: ``signed_in`` says a token is stored;
+    ``state: waiting`` with one stored means the service refused it. It never has a button:
+    the token goes in on the engine's machine."""
+    s = platform_status(status, src.platform.id)
+    if not s:
+        return SignIn(Line("Not reported by this engine", None, f"Needs {src.issue}"))
+    if s.get("disabled") or s.get("state") == "off":
+        return SignIn(Line("Off on this engine", None, s.get("message") or ""))
+    how = f"Sign in on the engine's machine: {src.login}"
+    if s.get("signed_in") is not True:
         return SignIn(Line("Not signed in", "warning", how))
-    if se.get("state") == "waiting":
-        why = se.get("message") or ""
-        again = f"Store a new token on the engine's machine: {SE_LOGIN}"
+    if s.get("state") == "waiting":
+        why = s.get("message") or ""
+        again = f"Store a new token on the engine's machine: {src.login}"
         return SignIn(
-            Line("StreamElements refused the token", "danger", f"{why}\n{again}" if why else again)
+            Line(
+                f"{src.platform.name} refused the token",
+                "danger",
+                f"{why}\n{again}" if why else again,
+            )
         )
-    channel = se.get("channel") if isinstance(se.get("channel"), str) else ""
+    channel = s.get("channel") if isinstance(s.get("channel"), str) else ""
     return SignIn(Line("Signed in", "ok", f"Channel {channel}" if channel else ""))
 
 
-def streamelements_socket_line(status: Any) -> Line:
-    se = streamelements_status(status)
-    if not se:
+def tip_socket_line(src: TipSocket, status: Any) -> Line:
+    s = platform_status(status, src.platform.id)
+    if not s:
         return Line("Not running")
-    state = se.get("state")
-    text, level = SE_SOCKET_WORDS.get(state, (str(state or "Unknown"), None))
-    if state == "offline" and se.get("retry_in_ms"):
-        text += f" in {_seconds(se['retry_in_ms'])}"
+    state = s.get("state")
+    text, level = SOCKET_WORDS.get(state, (str(state or "Unknown"), None))
+    if state == "offline" and s.get("retry_in_ms"):
+        text += f" in {_seconds(s['retry_in_ms'])}"
     details = []
     if state != "waiting":
         # A waiting socket's message is the sign-in's: it's said once, there.
-        details.append(se.get("message") or "")
-    restarts = se.get("restarts")
+        details.append(s.get("message") or "")
+    restarts = s.get("restarts")
     if isinstance(restarts, int) and restarts > 0:
         details.append(f"{restarts} reconnect" + ("" if restarts == 1 else "s"))
     return Line(text, level, " · ".join(d for d in details if d))
@@ -414,23 +446,19 @@ def _count(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
 
-def streamelements_tips_line(status: Any) -> Line:
+def tip_socket_tips_line(src: TipSocket, status: Any) -> Line:
     """Tips kept, test tips and relayed events ignored, since the engine started."""
-    se = streamelements_status(status)
-    if not se or se.get("state") == "off" or se.get("disabled"):
+    s = platform_status(status, src.platform.id)
+    if not s or s.get("state") == "off" or s.get("disabled"):
         return Line("None")
 
     def n(key: str) -> int:
-        v = se.get(key)
+        v = s.get(key)
         return v if isinstance(v, int) else 0
 
     text = _count(n("tips"), "tip", "tips") + " · " + _count(n("tests"), "test", "tests")
     ignored = n("ignored")
-    detail = (
-        f"{_count(ignored, 'relayed Twitch event', 'relayed Twitch events')} ignored"
-        if ignored
-        else ""
-    )
+    detail = f"{_count(ignored, *src.ignored)} ignored" if ignored else ""
     return Line(text, None, detail)
 
 
@@ -697,6 +725,8 @@ class AccountsPanel(PanelWidget):
             STREAMELEMENTS, (("seSocket", "Socket"), ("seTips", "Since start"))
         )
         col.addWidget(self.streamelements)
+        self.streamlabs = _Card(STREAMLABS, (("slSocket", "Socket"), ("slTips", "Since start")))
+        col.addWidget(self.streamlabs)
 
         others = QWidget()
         og = QGridLayout(others)
@@ -799,7 +829,10 @@ class AccountsPanel(PanelWidget):
             self.quota_label.setText(text + (f" · {day} (Pacific)" if day else ""))
             paint(self.quota_label, level)
 
-        self.streamelements.show_sign_in(streamelements_sign_in(status))
-        self.streamelements.rows["seSocket"].show_line(streamelements_socket_line(status))
-        self.streamelements.rows["seTips"].show_line(streamelements_tips_line(status))
+        self.streamelements.show_sign_in(tip_socket_sign_in(SE, status))
+        self.streamelements.rows["seSocket"].show_line(tip_socket_line(SE, status))
+        self.streamelements.rows["seTips"].show_line(tip_socket_tips_line(SE, status))
+        self.streamlabs.show_sign_in(tip_socket_sign_in(SL, status))
+        self.streamlabs.rows["slSocket"].show_line(tip_socket_line(SL, status))
+        self.streamlabs.rows["slTips"].show_line(tip_socket_tips_line(SL, status))
         self.relay.show_line(other_line(status, "relay", "castwright/castwright#243"))
