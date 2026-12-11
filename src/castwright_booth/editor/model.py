@@ -91,8 +91,11 @@ CAMERA_KINDS = ("v4l2",)
 
 
 def camera_source(item: Item, cfg: Config) -> str | None:
-    """The id of the camera behind ``item``, if it's a source kind with controls."""
+    """The id of the camera behind ``item``, if it's one with controls: a V4L2 device, or a
+    network camera's stream that names its camera (``camera = "mevo"``, castwright#444)."""
     src = find(cfg.get("sources", []), item.get("source"))
-    if src is not None and src.get("kind") in CAMERA_KINDS:
+    if src is None:
+        return None
+    if src.get("kind") in CAMERA_KINDS or (src.get("kind") == "srt" and src.get("camera")):
         return src["id"]
     return None
