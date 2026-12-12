@@ -104,6 +104,10 @@ def empty_state() -> dict[str, Any]:
         # last `credits` event ({action, at_ms}, or None). The whole thing is None for an
         # engine without credits.
         "credits": None,
+        # Polls (castwright/castwright#443): `polls.get`'s payload (`poll`, the open or last
+        # one; `recent`, ended ones newest first; `limits`; `available`), from `hello` and
+        # every `poll` event. None for an engine without polls.
+        "polls": None,
     }
 
 
@@ -131,6 +135,9 @@ CHAT_KEEP = 500
 CHAT_BACKLOG = 200
 #: Plugin states in which a plugin is connected and its actions answer.
 PLUGIN_UP = ("running", "degraded")
+
+#: Ended polls the booth keeps for re-running (the engine keeps as many).
+POLLS_RECENT = 5
 
 #: The most events a reconnect asks for to fill its gap (the engine's own cap).
 GAP_LIMIT = 1000
@@ -166,7 +173,8 @@ class Engine(QObject):
     ``layout``, ``edited``, ``themes``, ``stream`` (stream events, their ticks or a removal),
     ``totals`` (the stream's totals and leaderboards), ``counts`` (viewers, subscribers and
     followers), ``alerts`` (the alert queue), ``goals`` (the goals and their progress),
-    ``active_theme`` (the theme overlays wear on stream), ``tokens`` (the extra API
+    ``polls`` (the poll and its counts), ``active_theme`` (the theme overlays wear on stream),
+    ``tokens`` (the extra API
     tokens), ``chat`` (the chat stream came or went; its lines come on :attr:`chat`),
     ``providers`` (who provides what) or ``plugins`` (the plugins and their states).
     """
@@ -481,6 +489,7 @@ class Engine(QObject):
             se = d.get("stream_events")
             self._take_alerts(se.get("alerts") if isinstance(se, dict) else None, emit=False)
             self._take_goals(d.get("goals"), emit=False)
+            self._take_polls(d.get("polls"), emit=False)
             self.state["credits"] = None
             self._take_credits(se, emit=False)
             # This connection hears about the counts from now on; the reply has them as now.
@@ -575,6 +584,8 @@ class Engine(QObject):
                 self.changed.emit("counts")
         elif event == "goals":
             self._take_goals(d)
+        elif event == "poll":
+            self._take_poll(d.get("poll"))
         elif event == "stream.totals":
             if self._take_totals(d):
                 # Whatever of the new stream came before this, in case it came first.
@@ -766,6 +777,62 @@ class Engine(QObject):
         """Cues every credits page: ``roll`` starts them from the top and ``stop`` hides them.
         The engine changes nothing else; its ``credits`` event says what was sent."""
         self.call("credits.roll", {"action": action}, err=err)
+
+    # ---- polls (castwright/castwright#443) ----
+
+    def _take_polls(self, d: Any, emit: bool = True) -> None:
+        """``polls.get``'s payload, whole. Anything that isn't one leaves an engine without
+        polls (None)."""
+        if isinstance(d, dict) and "limits" in d:
+            poll = d.get("poll")
+            self.state["polls"] = {
+                "poll": poll if isinstance(poll, dict) and "id" in poll else None,
+                "recent": [p for p in d.get("recent") or [] if isinstance(p, dict) and "id" in p],
+                "limits": d["limits"] if isinstance(d["limits"], dict) else {},
+                "available": d.get("available", True) is not False,
+            }
+        else:
+            self.state["polls"] = None
+        if emit:
+            self.changed.emit("polls")
+
+    def _take_poll(self, poll: Any) -> None:
+        """The poll from a ``poll`` event or a ``polls.start``/``polls.end`` reply. An ended
+        one joins the recent list at the front, once, and the list keeps the last few."""
+        ps = self.state["polls"]
+        if ps is None or not isinstance(poll, dict) or "id" not in poll:
+            return
+        ps["poll"] = poll
+        if poll.get("state") == "ended":
+            recent = [p for p in ps["recent"] if p.get("id") != poll["id"]]
+            ps["recent"] = [poll, *recent][:POLLS_RECENT]
+        self.changed.emit("polls")
+
+    def start_poll(
+        self, spec: dict[str, Any], ok: Ok | None = None, err: Err | None = None
+    ) -> None:
+        """``polls.start`` {question, options, duration_s}: on Twitch and YouTube at once. The
+        engine refuses a second one while one is open (409), and when neither platform could
+        open it (502, saying why for each)."""
+
+        def done(r: Any) -> None:
+            if isinstance(r, dict):
+                self._take_poll(r.get("poll"))
+            if ok:
+                ok(r)
+
+        self.call("polls.start", spec, ok=done, err=err)
+
+    def end_poll(self, ok: Ok | None = None, err: Err | None = None) -> None:
+        """``polls.end``: closes the open poll on both platforms now."""
+
+        def done(r: Any) -> None:
+            if isinstance(r, dict):
+                self._take_poll(r.get("poll"))
+            if ok:
+                ok(r)
+
+        self.call("polls.end", {}, ok=done, err=err)
 
     # ---- goals (castwright/castwright#224) ----
 
