@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.1.2](https://github.com/castwright/booth/compare/v0.1.1...v0.1.2) (2026-12-12)
+
+
+### Features
+
+* **accounts:** Streamlabs card with sign-in, socket and tip counts ([#96](https://github.com/castwright/booth/issues/96)) ([7f1e2b2](https://github.com/castwright/booth/commit/7f1e2b2562b84f643e3ff01ba2760166266489ec))
+* **accounts:** Streamlabs card with sign-in, socket and tip counts ([#96](https://github.com/castwright/booth/issues/96)) ([9e10894](https://github.com/castwright/booth/commit/9e10894a4c4c55534e60415dd080d79a2d06f0a4))
+* **editor:** camera controls in a camera source's properties ([db4f7d5](https://github.com/castwright/booth/commit/db4f7d550f89ab18b82172f3d53fb9980041c2bc))
+* **editor:** camera controls in a camera source's properties (castwright/castwright[#439](https://github.com/castwright/booth/issues/439)) ([9619e50](https://github.com/castwright/booth/commit/9619e50d1c7fdb7adf25aa3f16d9c5583cbee420))
+* **editor:** Mevo camera controls, with decimals and units ([f63a6cd](https://github.com/castwright/booth/commit/f63a6cd4719b5fb349b5a5eb2bbf84fc14a49ed5))
+* **editor:** Mevo camera controls, with decimals and units (castwright/castwright[#444](https://github.com/castwright/booth/issues/444)) ([6c0ea42](https://github.com/castwright/booth/commit/6c0ea4293182b8ced5b84b27750b4950d6bdb85e))
+* **macos:** bundle and start the engine when a release has a macOS media bundle ([8df857e](https://github.com/castwright/booth/commit/8df857e979de74d7b0eff354b51f762dbcbe664f))
+* **macos:** bundle and start the engine when a release has a macOS media bundle ([9148765](https://github.com/castwright/booth/commit/9148765f2f51e58ae70f0207e124a6e3523225b8))
+* **polls:** poll panel — start, watch and end a two-platform poll ([#94](https://github.com/castwright/booth/issues/94)) ([0920790](https://github.com/castwright/booth/commit/09207907dd445ada7b9850ca9391b7fd18a97dce))
+* **polls:** poll panel — start, watch and end a two-platform poll ([#94](https://github.com/castwright/booth/issues/94)) ([8e1af2d](https://github.com/castwright/booth/commit/8e1af2d839d62f1f698559b3438d8a0520ebab65))
+
+
+### Bug Fixes
+
+* **overlays:** find the overlay token in Application Support on macOS ([838fc4f](https://github.com/castwright/booth/commit/838fc4f46b7786d62cfced1bc9317c64ee586c36))
+* **overlays:** find the overlay token in Application Support on macOS ([68e1ba5](https://github.com/castwright/booth/commit/68e1ba5d273ac6ffd4c4ca8080775b92f7d7f0ce))
+
 ## [0.1.1](https://github.com/castwright/booth/compare/v0.1.0...v0.1.1) (2026-12-09)
 
 
