@@ -6,8 +6,16 @@ on:
   pull_request:
     # `labeled` so adding `full-ci` re-runs with the macOS build.
     types: [opened, synchronize, reopened, labeled]
-  # A full run by hand, every platform.
+  # A full run by hand, every platform. The release workflow dispatches it with
+  # full=false on the release PR: the release's installer build signs and
+  # notarizes the macOS app right after, so building it here too is wasted.
   workflow_dispatch:
+    inputs:
+      full:
+        description: Build the macOS app too
+        type: boolean
+        required: false
+        default: true
   # A release builds its installers with exactly these jobs, at its tag
   # (release-assets.yml). Empty ref = the event's own commit.
   workflow_call:
@@ -234,7 +242,7 @@ jobs:
   # a PR labelled full-ci.
   macos-app:
     name: macOS app
-    if: inputs.full || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    if: inputs.full || contains(github.event.pull_request.labels.*.name, 'full-ci')
     runs-on: macos-latest
     env:
       QT_QPA_PLATFORM: offscreen
