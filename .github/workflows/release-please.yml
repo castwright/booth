@@ -78,7 +78,8 @@ jobs:
             head=$now
           done
           echo "Release PR head: $head"
-          gh workflow run ci.yml -R "$GITHUB_REPOSITORY" --ref "$BRANCH"
+          # Linux only: the macOS app is built, signed and notarized by the release itself.
+          gh workflow run ci.yml -R "$GITHUB_REPOSITORY" --ref "$BRANCH" -f full=false
           gh workflow run commit-checks.yml -R "$GITHUB_REPOSITORY" --ref "$BRANCH" -f title="$(jq -r .title <<<"$pr")"
           echo "number=$(jq -r .number <<<"$pr")" >> "$GITHUB_OUTPUT"
           echo "head=$head" >> "$GITHUB_OUTPUT"
