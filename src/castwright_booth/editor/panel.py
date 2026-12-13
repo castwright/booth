@@ -24,6 +24,7 @@ from PySide6.QtGui import (
     QIcon,
     QKeyEvent,
     QKeySequence,
+    QMouseEvent,
     QPainter,
     QPainterPath,
     QPalette,
@@ -137,15 +138,27 @@ COL_EYE, COL_LOCK, COL_NAME = 0, 1, 2
 
 class LayerTree(QTreeWidget):
     """Layers, top of the stack first. Dragging a row says ``moved(from_layer, to_layer)``;
-    the list itself doesn't change until the engine's answer comes back."""
+    the list itself doesn't change until the engine's answer comes back.
+
+    Works without a mouse too: the arrow keys (or a screen reader's select) say ``picked(row)``,
+    Space says ``key_toggled(row, COL_EYE)``, L says ``key_toggled(row, COL_LOCK)``, and F2 says
+    ``rename_wanted(row)``."""
 
     moved = Signal(int, int)
+    picked = Signal(object)
+    key_toggled = Signal(object, int)
+    rename_wanted = Signal(object)
 
     def __init__(self) -> None:
         super().__init__()
         self.setObjectName("editor-layers")
         self.setAccessibleName("Layers")
+        self.setAccessibleDescription(
+            "Arrow keys pick a layer. Space shows or hides it, L locks it, F2 renames it."
+        )
         self.setColumnCount(3)
+        # Hidden, but a screen reader reads them as the columns' names.
+        self.setHeaderLabels(["Shown", "Locked", "Name"])
         self.setHeaderHidden(True)
         self.setRootIsDecorated(False)
         self.setUniformRowHeights(True)
@@ -158,6 +171,39 @@ class LayerTree(QTreeWidget):
         h.setSectionResizeMode(COL_LOCK, QHeaderView.ResizeMode.Fixed)
         h.resizeSection(COL_EYE, 26)
         h.resizeSection(COL_LOCK, 26)
+        # A mouse click is itemClicked's (it knows the column: the eye toggles, it doesn't
+        # pick). Any other change of selection is the keyboard or a screen reader picking.
+        self._mouse = False
+        self.itemSelectionChanged.connect(self._selection_changed)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        self._mouse = True
+        try:
+            super().mousePressEvent(event)
+        finally:
+            self._mouse = False
+
+    def _selection_changed(self) -> None:
+        if self._mouse or self.signalsBlocked():
+            return
+        rows = self.selectedItems()
+        if len(rows) == 1:
+            self.picked.emit(rows[0])
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        row = self.currentItem()
+        key = event.key()
+        if row is not None and not event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier:
+            if key == Qt.Key.Key_Space:
+                self.key_toggled.emit(row, COL_EYE)
+                return
+            if key == Qt.Key.Key_L:
+                self.key_toggled.emit(row, COL_LOCK)
+                return
+            if key == Qt.Key.Key_F2:
+                self.rename_wanted.emit(row)
+                return
+        super().keyPressEvent(event)
 
     def dropEvent(self, event: QDropEvent) -> None:
         src = self.currentItem()
@@ -484,6 +530,9 @@ class SceneEditor(QWidget):
         sc.addWidget(self._heading("Layers"))
         self.layers = LayerTree()
         self.layers.itemClicked.connect(self._layer_clicked)
+        self.layers.picked.connect(self._layer_picked)
+        self.layers.key_toggled.connect(self._layer_clicked)
+        self.layers.rename_wanted.connect(lambda row: self._layer_double_clicked(row, COL_NAME))
         self.layers.itemDoubleClicked.connect(self._layer_double_clicked)
         self.layers.itemChanged.connect(self._layer_renamed)
         self.layers.moved.connect(self.move_layer)
@@ -845,8 +894,28 @@ class SceneEditor(QWidget):
         if self.canvas.drag is None:
             self.canvas.show_scene(cfg, scene, self.sel)
         self._render_layers()
+        self._describe_canvas()
         self._render_props()
         self._render_still()
+
+    def _describe_canvas(self) -> None:
+        """The canvas draws its boxes itself, so a screen reader can't see them: say what's on
+        it, top of the stack first, and what's selected. The layer list is the way to pick one."""
+        scene, cfg = self.scene(), self.cfg or {}
+        if scene is None:
+            self.canvas.setAccessibleDescription("No scene picked.")
+            return
+        items = scene["items"]
+        names = [item_label(items[i], cfg) for i in reversed(range(len(items)))]
+        picked = (
+            f"Selected: {item_label(items[self.sel], cfg)}."
+            if self.sel is not None and self.sel < len(items)
+            else "Nothing selected."
+        )
+        listed = ", ".join(names) if names else "nothing"
+        self.canvas.setAccessibleDescription(
+            f"{len(items)} items, top first: {listed}. {picked} Pick an item in the layer list."
+        )
 
     def _render_scenes(self) -> None:
         cfg = self.cfg
@@ -913,16 +982,31 @@ class SceneEditor(QWidget):
                 label = item_label(item, cfg) + ("  (scene)" if item.get("scene") else "")
                 row = QTreeWidgetItem(["", "", label])
                 row.setData(COL_NAME, Qt.ItemDataRole.UserRole, i)
+                locked = bool(item.get("locked"))
                 row.setIcon(COL_EYE, icons["eye" if shown else "eye-off"])
                 row.setToolTip(
                     COL_EYE, "Shown: click to hide" if shown else "Hidden: click to show"
                 )
-                row.setIcon(COL_LOCK, icons["lock" if item.get("locked") else "unlock"])
+                row.setIcon(COL_LOCK, icons["lock" if locked else "unlock"])
                 row.setToolTip(
                     COL_LOCK,
-                    "Locked: click to unlock" if item.get("locked") else "Click to lock in place",
+                    "Locked: click to unlock" if locked else "Click to lock in place",
                 )
                 row.setToolTip(COL_NAME, "Double-click to rename")
+                # What a screen reader says for each cell: the action, with the layer's name.
+                text_role = Qt.ItemDataRole.AccessibleTextRole
+                desc_role = Qt.ItemDataRole.AccessibleDescriptionRole
+                row.setData(COL_EYE, text_role, f"{'Hide' if shown else 'Show'} {label}")
+                row.setData(COL_EYE, desc_role, "Shown" if shown else "Hidden")
+                row.setData(COL_LOCK, text_role, f"{'Unlock' if locked else 'Lock'} {label}")
+                row.setData(COL_LOCK, desc_role, "Locked" if locked else "Not locked")
+                row.setData(
+                    COL_NAME,
+                    desc_role,
+                    ("Hidden. " if not shown else "")
+                    + ("Locked. " if locked else "")
+                    + "F2 renames",
+                )
                 row.setFlags(
                     Qt.ItemFlag.ItemIsEnabled
                     | Qt.ItemFlag.ItemIsSelectable
@@ -965,6 +1049,12 @@ class SceneEditor(QWidget):
         elif column == COL_LOCK:
             self.toggle_lock(i)
         else:
+            self.select(i)
+
+    def _layer_picked(self, row: QTreeWidgetItem) -> None:
+        """The keyboard or a screen reader chose a layer: select it, like a click on its name."""
+        i = row.data(COL_NAME, Qt.ItemDataRole.UserRole)
+        if i is not None:
             self.select(i)
 
     def _layer_double_clicked(self, row: QTreeWidgetItem, column: int) -> None:

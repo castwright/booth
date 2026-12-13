@@ -285,11 +285,13 @@ class ChatPanel(PanelWidget):
         self.target = QComboBox()
         self.target.setObjectName("chat-target")
         self.target.setToolTip("Where a reply goes")
+        self.target.setAccessibleName("Reply goes to")
         self.target.currentIndexChanged.connect(
             lambda _i: self.input.setPlaceholderText(self.reply_goes_to())
         )
         self.input = QLineEdit()
         self.input.setObjectName("chat-input")
+        self.input.setAccessibleName("Reply")
         self.input.setMaxLength(500)
         self.input.returnPressed.connect(self.send)
         self.send_button = QPushButton("Send")
