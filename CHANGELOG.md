@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.3](https://github.com/castwright/booth/compare/v0.1.2...v0.1.3) (2026-12-13)
+
+
+### Features
+
+* **chat:** a Clear button that clears chat through the provider's chat.clear ([a6671c1](https://github.com/castwright/booth/commit/a6671c1d9cddab49a3c462a4b17e620fd5f09f37))
+* **chat:** a Clear button that clears chat through the provider's chat.clear ([9d2ff49](https://github.com/castwright/booth/commit/9d2ff49255914ee9cf7d5aac1be7b0a33faab3c3))
+
 ## [0.1.2](https://github.com/castwright/booth/compare/v0.1.1...v0.1.2) (2026-12-13)
 
 
