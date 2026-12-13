@@ -353,3 +353,26 @@ def test_the_window_has_the_preview_panel(qtbot, settings):
     w = MainWindow(settings=settings)
     qtbot.addWidget(w)
     assert w.docks["preview"].widget() is w.preview
+
+
+def test_a_window_that_goes_away_doesnt_break_showing_the_panel(qtbot, panel, engine):
+    """A dock floated and docked again leaves the old window deleted (booth: menus, tabs and
+    docks stopped working when showEvent raised on it)."""
+    import shiboken6
+    from PySide6.QtWidgets import QVBoxLayout, QWidget
+
+    first = QWidget()
+    QVBoxLayout(first).addWidget(panel)
+    first.show()
+    qtbot.waitExposed(first)
+    old = panel._watched
+    assert old is not None
+    second = QWidget()
+    QVBoxLayout(second).addWidget(panel)
+    shiboken6.delete(first)
+    assert not shiboken6.isValid(old)
+    second.show()  # raised RuntimeError: Internal C++ object (QWindow) already deleted
+    qtbot.waitExposed(second)
+    assert panel._watched is second.windowHandle()
+    panel.setParent(None)  # hand the panel back to the fixture before the window goes
+    second.deleteLater()

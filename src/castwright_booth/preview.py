@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 
+import shiboken6
 from PySide6.QtCore import QByteArray, QEvent, QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QImage, QWindow
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
@@ -459,6 +460,10 @@ class PreviewPanel(QWidget):
     def _watch_window(self) -> None:
         """Follows the window the panel is in now (a floating dock is a window of its own)."""
         handle = self.window().windowHandle()
+        if self._watched is not None and not shiboken6.isValid(self._watched):
+            # The window we followed is gone: a floating dock was docked again, or its window
+            # was rebuilt. Touching it would raise and break the dock that's being shown.
+            self._watched = None
         if handle is self._watched:
             return
         if self._watched is not None:
@@ -467,7 +472,11 @@ class PreviewPanel(QWidget):
         self._watched = handle
         if handle is not None:
             handle.installEventFilter(self)
+            handle.destroyed.connect(self._window_gone)
         self.window().installEventFilter(self)
+
+    def _window_gone(self, _obj: QObject | None = None) -> None:
+        self._watched = None
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
         if event.type() in (QEvent.Type.Expose, QEvent.Type.WindowStateChange):
