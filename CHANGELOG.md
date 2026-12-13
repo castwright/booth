@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.5](https://github.com/castwright/booth/compare/v0.1.4...v0.1.5) (2026-12-13)
+
+
+### Bug Fixes
+
+* **a11y:** name every control and work the scene editor's layers from the keyboard ([1da9513](https://github.com/castwright/booth/commit/1da95130251da5439a6bca12c0669b303c31d54d))
+* **a11y:** name every control and work the scene editor's layers from the keyboard ([4c1a32f](https://github.com/castwright/booth/commit/4c1a32fd0acbadbca20e0a37b646fb4f41095859))
+
 ## [0.1.4](https://github.com/castwright/booth/compare/v0.1.3...v0.1.4) (2026-12-13)
 
 
