@@ -157,6 +157,7 @@ class PollsPanel(PanelWidget):
         self.question = QLineEdit()
         self.question.setObjectName("poll-question")
         self.question.setPlaceholderText("Question")
+        self.question.setAccessibleName("Poll question")
         self.question_count = muted_label()
         self.question_count.setWordWrap(False)
         self.options: list[QLineEdit] = []
@@ -171,6 +172,7 @@ class PollsPanel(PanelWidget):
             e = QLineEdit()
             e.setObjectName(f"poll-option-{i}")
             e.setPlaceholderText(f"Option {i + 1}" + ("" if i < 2 else " (optional)"))
+            e.setAccessibleName(f"Poll option {i + 1}" + ("" if i < 2 else ", optional"))
             c = muted_label()
             c.setWordWrap(False)
             form.addWidget(e, i + 1, 0)
