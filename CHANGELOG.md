@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.4](https://github.com/castwright/booth/compare/v0.1.3...v0.1.4) (2026-12-13)
+
+
+### Bug Fixes
+
+* **preview:** don't touch a dock window that's already gone ([37fbb6d](https://github.com/castwright/booth/commit/37fbb6d1744a84e9cd5a2b5092da8cd6f2e52c6a))
+* **preview:** don't touch a dock window that's already gone ([3cc09a9](https://github.com/castwright/booth/commit/3cc09a9ff634cd273a7ecf82c806f2f23d08b252))
+
 ## [0.1.3](https://github.com/castwright/booth/compare/v0.1.2...v0.1.3) (2026-12-13)
 
 
