@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QTextBrowser,
     QVBoxLayout,
@@ -293,9 +294,20 @@ class ChatPanel(PanelWidget):
         self.input.returnPressed.connect(self.send)
         self.send_button = QPushButton("Send")
         self.send_button.clicked.connect(self.send)
+        # Wipes the chat everywhere it's shown: the overlay on stream, the dock, this panel.
+        self.clear_button = QPushButton("Clear")
+        self.clear_button.setObjectName("chat-clear")
+        self.clear_button.setToolTip(
+            "Clear chat from the overlay, the dock and here. "
+            "Nothing is deleted on Twitch or YouTube."
+        )
+        self.clear_button.clicked.connect(self.clear)
+        #: Asks before clearing; tests replace it.
+        self.confirm: Callable[[str, str], bool] = self._confirm
         row.addWidget(self.target)
         row.addWidget(self.input, 1)
         row.addWidget(self.send_button)
+        row.addWidget(self.clear_button)
         col.addWidget(self.reply)
         self.result = muted_label()
         self.result.setObjectName("chat-result")
@@ -304,6 +316,7 @@ class ChatPanel(PanelWidget):
         col.addWidget(self.result)
         self.result.hide()
         self._sending = False
+        self._clearing = False
 
     # ---- following the engine ----
 
@@ -536,11 +549,31 @@ class ChatPanel(PanelWidget):
         return None
 
     def _send_action(self, pid: str) -> dict[str, Any] | None:
+        return self._action(pid, "chat.send")
+
+    def _clear_action(self, pid: str) -> dict[str, Any] | None:
+        return self._action(pid, "chat.clear")
+
+    def _action(self, pid: str, action_id: str) -> dict[str, Any] | None:
         plugins = self.state.get("plugins") or {}
         p = plugins.get(pid)
         if not p or p.get("state") not in PLUGIN_UP:
             return None
-        return next((a for a in p.get("actions") or [] if a.get("id") == "chat.send"), None)
+        return next((a for a in p.get("actions") or [] if a.get("id") == action_id), None)
+
+    def _clear_calls(self) -> list[tuple[str, dict[str, Any]]]:
+        """The `chat.clear` calls that clear every platform's chat: one per provider, with a
+        `platform` only when it provides some platforms and its action takes one."""
+        mine = {p: pid for p, pid in self._providers().items() if self._clear_action(pid)}
+        calls: list[tuple[str, dict[str, Any]]] = []
+        for pid in dict.fromkeys(mine.values()):
+            platforms = [p for p, owner in mine.items() if owner == pid]
+            provides_all = all(self.engine.chat_provider(p) == pid for p in PLATFORMS)
+            if provides_all or not self._takes_platform(self._clear_action(pid) or {}):
+                calls.append((pid, {}))
+            else:
+                calls.extend((pid, {"platform": p}) for p in platforms)
+        return calls
 
     @staticmethod
     def _takes_platform(action: dict[str, Any]) -> bool:
@@ -605,7 +638,12 @@ class ChatPanel(PanelWidget):
         restyle(self.notice, "danger" if problem else "muted")
 
         targets = self._targets() if connected and chat is not None else []
-        self.reply.setVisible(bool(targets))
+        clearable = connected and chat is not None and bool(self._clear_calls())
+        self.reply.setVisible(bool(targets) or clearable)
+        for w in (self.input, self.send_button):
+            w.setVisible(bool(targets))
+        self.clear_button.setVisible(clearable)
+        self.clear_button.setEnabled(not self._clearing)
         current = self.target.currentData()
         shown = [
             (self.target.itemData(i), self.target.itemText(i)) for i in range(self.target.count())
@@ -619,7 +657,7 @@ class ChatPanel(PanelWidget):
         self.target.setVisible(len(targets) > 1)
         self.input.setPlaceholderText(self.reply_goes_to())
         self.send_button.setEnabled(not self._sending)
-        if not targets:
+        if not targets and not clearable:
             self.result.hide()
 
     def _aim_at_line(self, index: int) -> None:
@@ -681,6 +719,49 @@ class ChatPanel(PanelWidget):
 
         for pid, params in calls:
             self.engine.send_chat(pid, params, ok=ok, err=err)
+
+    # ---- clearing ----
+
+    def _confirm(self, title: str, text: str) -> bool:
+        return QMessageBox.question(self, title, text) == QMessageBox.StandardButton.Yes
+
+    def clear(self) -> None:
+        if self.engine is None or self._clearing:
+            return
+        calls = self._clear_calls()
+        if not calls:
+            return
+        if not self.confirm(
+            "Clear chat",
+            "Clear chat from the overlay on stream, the dock and here?\n"
+            "Nothing is deleted on Twitch or YouTube.",
+        ):
+            return
+        self._clearing = True
+        self.clear_button.setEnabled(False)
+        left = [len(calls)]
+        failures: list[str] = []
+
+        def finish() -> None:
+            left[0] -= 1
+            if left[0]:
+                return
+            self._clearing = False
+            self.clear_button.setEnabled(True)
+            if failures:
+                self._say("Not cleared: " + "; ".join(failures), "danger")
+            else:
+                self._say("Cleared.", "muted")
+
+        def err(why: str) -> None:
+            code = getattr(why, "code", None)
+            failures.append(
+                "the provider isn't running" if code == 503 else str(why) or "no answer"
+            )
+            finish()
+
+        for pid, params in calls:
+            self.engine.clear_chat(pid, params, ok=lambda _r: finish(), err=err)
 
     def _say(self, text: str, role: str) -> None:
         self.result.setText(text)

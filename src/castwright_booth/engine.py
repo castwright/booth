@@ -744,13 +744,37 @@ class Engine(QObject):
         """Calls ``plugin``'s ``chat.send`` with ``params`` through ``plugins.invoke``.
         There's no local echo: the message shows when the provider publishes it back."""
 
+        self.invoke_action(plugin, "chat.send", params, ok=ok, err=err)
+
+    def clear_chat(
+        self,
+        plugin: str,
+        params: dict[str, Any],
+        ok: Ok | None = None,
+        err: Err | None = None,
+    ) -> None:
+        """Calls ``plugin``'s ``chat.clear`` with ``params`` through ``plugins.invoke``: it
+        clears the overlay, the dock and the engine's chat stream. Nothing is deleted on the
+        platforms; the lines here go when the engine sends ``chat.clear``."""
+        self.invoke_action(plugin, "chat.clear", params, ok=ok, err=err)
+
+    def invoke_action(
+        self,
+        plugin: str,
+        action: str,
+        params: dict[str, Any],
+        ok: Ok | None = None,
+        err: Err | None = None,
+    ) -> None:
+        """Calls ``plugin``'s ``action`` through ``plugins.invoke``; ``ok`` gets its result."""
+
         def done(r: Any) -> None:
             if ok:
                 ok(r.get("result") if isinstance(r, dict) else r)
 
         self.call(
             "plugins.invoke",
-            {"plugin": plugin, "action": "chat.send", "params": params},
+            {"plugin": plugin, "action": action, "params": params},
             ok=done,
             err=err,
         )

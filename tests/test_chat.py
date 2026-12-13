@@ -546,3 +546,67 @@ def test_the_window_has_a_chat_dock(qtbot, settings):
     qtbot.addWidget(w)
     assert isinstance(w.docks["chat"].widget(), ChatPanel)
     assert isinstance(make_panel("chat", settings), ChatPanel)
+
+
+# ---- clearing (booth#100) ----
+
+
+def test_clear_asks_then_clears_through_the_providers_chat_clear(rig, fetch):
+    panel = start(rig, fetch, [msg("1"), msg("2", platform="youtube")])
+    assert panel.clear_button.isVisible()
+    asked = []
+    panel.confirm = lambda title, text: asked.append(text) or True
+    panel.clear_button.click()
+    assert asked and "overlay" in asked[0] and "Nothing is deleted" in asked[0]
+    call = rig.calls("plugins.invoke")[-1]
+    assert call["params"] == {"plugin": "duplexchat", "action": "chat.clear", "params": {}}
+    assert not panel.clear_button.isEnabled()
+    rig.reply("plugins.invoke", {"result": {"cleared": True}})
+    assert panel.result.text() == "Cleared."
+    assert panel.clear_button.isEnabled()
+    # The lines go when the engine relays the provider's clear, not before.
+    assert len(panel.messages) == 2
+    rig.send({"event": "chat.clear", "data": {}})
+    assert panel.messages == []
+
+
+def test_saying_no_clears_nothing(rig, fetch):
+    panel = start(rig, fetch, [msg("1")])
+    panel.confirm = lambda *_a: False
+    panel.clear_button.click()
+    assert rig.calls("plugins.invoke") == []
+    assert len(panel.messages) == 1
+
+
+def test_a_refused_clear_says_why(rig, fetch):
+    panel = start(rig, fetch)
+    panel.confirm = lambda *_a: True
+    panel.clear()
+    rig.reply("plugins.invoke", error="not running", code=503)
+    assert panel.result.text() == "Not cleared: the provider isn't running"
+    assert panel.clear_button.isEnabled()
+
+
+def test_no_clear_without_a_provider_that_offers_it(rig, fetch):
+    listed = plugins()
+    listed["plugins"][0]["provides"]["actions"] = [
+        a for a in listed["plugins"][0]["provides"]["actions"] if a["id"] != "chat.clear"
+    ]
+    panel = start(rig, fetch, plugin_list=listed)
+    assert not panel.clear_button.isVisible()
+    assert panel.send_button.isVisible()
+    down = start(rig, fetch, plugin_list=plugins(state="crashed", reason="exit 1"))
+    assert not down.clear_button.isVisible()
+
+
+def test_a_provider_of_one_platform_clears_just_that_platform(rig, fetch):
+    listed = plugins()
+    listed["plugins"][0]["provides"]["actions"][0]["params"] = {
+        "type": "object",
+        "properties": {"platform": {"enum": ["twitch", "youtube"]}},
+    }
+    providers = dict(PROVIDERS, **{"chat.youtube": "off"})
+    panel = start(rig, fetch, providers=providers, plugin_list=listed)
+    panel.confirm = lambda *_a: True
+    panel.clear()
+    assert rig.calls("plugins.invoke")[-1]["params"]["params"] == {"platform": "twitch"}
