@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from . import __version__
 from .connection import Connection, ConnectionStore, SavedConnectionError, tauri_config_dirs
-from .local_engine import LocalEngine, LocalEngineError, bundled_engine
+from .local_engine import LocalEngine, LocalEngineError, bundled_engine, this_machines_engine
 from .themes_ui import BoothThemes
 from .window import MainWindow
 
@@ -55,6 +55,10 @@ def main() -> int:
         conn = None
     if not configured:
         conn = start_bundled_engine(app, window)
+    if not configured and conn is None:
+        # The engine this user already runs here (the bench's, a .deb install): its own
+        # token file says one is set up. Connect to it rather than asking for an address.
+        conn = this_machines_engine()
     if conn is not None:
         window.start(conn)
     else:
