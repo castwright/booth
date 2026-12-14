@@ -69,6 +69,22 @@ def token_path(home: Path) -> Path:
     return home / ".local" / "state" / "castwright" / "api-token"
 
 
+def this_machines_engine(home: Path | None = None) -> Connection | None:
+    """The engine already set up on this machine: ``127.0.0.1:4466`` with the token the
+    engine keeps in its default token file. ``None`` when there's no token file (no engine
+    has run here as this user). The booth falls back to it when nothing else is set up, so a
+    plain launcher connects without a wrapper script; if the engine is down, the booth keeps
+    retrying until it's back."""
+    token_file = token_path(home or Path.home())
+    try:
+        token = token_file.read_text().strip()
+    except OSError:
+        return None
+    if not token:
+        return None
+    return Connection(url=f"http://{HOST}:{PORT}", token=token)
+
+
 def log_path(home: Path) -> Path:
     if sys.platform == "darwin":
         return home / "Library" / "Logs" / "Castwright" / "engine.log"

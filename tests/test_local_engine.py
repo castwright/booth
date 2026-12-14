@@ -11,6 +11,7 @@ from castwright_booth.local_engine import (
     LocalEngineError,
     bundled_engine,
     config_path,
+    this_machines_engine,
     token_path,
 )
 
@@ -115,3 +116,20 @@ def test_an_engine_that_exits_says_so(tmp_path):
     with pytest.raises(LocalEngineError, match="exited"):
         e.connection(timeout=5)
     e.stop()
+
+
+def test_this_machines_engine_is_the_one_its_token_file_names(tmp_path):
+    t = token_path(tmp_path)
+    t.parent.mkdir(parents=True)
+    t.write_text("abc123\n")
+    c = this_machines_engine(tmp_path)
+    assert c is not None
+    assert (c.url, c.token) == ("http://127.0.0.1:4466", "abc123")
+
+
+def test_no_token_file_means_no_engine_here(tmp_path):
+    assert this_machines_engine(tmp_path) is None
+    t = token_path(tmp_path)
+    t.parent.mkdir(parents=True)
+    t.write_text("  \n")
+    assert this_machines_engine(tmp_path) is None
