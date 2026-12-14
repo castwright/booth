@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.6](https://github.com/castwright/booth/compare/v0.1.5...v0.1.6) (2026-12-14)
+
+
+### Bug Fixes
+
+* **app:** connect to this machine's engine when nothing else is set up ([62f1df2](https://github.com/castwright/booth/commit/62f1df221b2a3e317970fe9968bc83a086e8b373))
+* **app:** connect to this machine's engine when nothing else is set up ([9ab1ab7](https://github.com/castwright/booth/commit/9ab1ab7ac4d4c30bb54c4b016d792a067c62c1ca))
+
 ## [0.1.5](https://github.com/castwright/booth/compare/v0.1.4...v0.1.5) (2026-12-13)
 
 
