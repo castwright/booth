@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.7](https://github.com/castwright/booth/compare/v0.1.6...v0.1.7) (2026-12-16)
+
+
+### Features
+
+* **treats:** treat menu editor panel ([#93](https://github.com/castwright/booth/issues/93)) ([3fecc6b](https://github.com/castwright/booth/commit/3fecc6b517c1920042d69fa9717114d39babfba3))
+* **treats:** treat menu editor panel ([#93](https://github.com/castwright/booth/issues/93)) ([edf8c4d](https://github.com/castwright/booth/commit/edf8c4de3e6045cff1a26e57c0452cfada963827))
+
 ## [0.1.6](https://github.com/castwright/booth/compare/v0.1.5...v0.1.6) (2026-12-14)
 
 
