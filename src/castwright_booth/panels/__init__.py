@@ -1,5 +1,5 @@
 """The built-in panels: scenes, mixer, sources, destinations, stats, the hit list, the
-stream totals, the credits, polls, the accounts and chat.
+stream totals, the credits, polls, the treat menu, the accounts and chat.
 
 Each is a :class:`~.base.PanelWidget` that follows one engine and redraws when the part of
 its state it shows changes. The window asks :func:`make_panel` for a dock's body by panel id;
@@ -23,6 +23,7 @@ from .polls import PollsPanel
 from .scenes import ScenesPanel
 from .stats import StatsPanel
 from .totals import TotalsPanel
+from .treats import TreatsPanel
 
 #: Panel id → how to make its body, given the booth's settings.
 FACTORIES: dict[str, Callable[[QSettings], PanelWidget]] = {
@@ -35,6 +36,7 @@ FACTORIES: dict[str, Callable[[QSettings], PanelWidget]] = {
     "totals": lambda settings: TotalsPanel(settings),
     "credits": lambda _settings: CreditsPanel(),
     "polls": lambda _settings: PollsPanel(),
+    "treats": lambda _settings: TreatsPanel(),
     "accounts": lambda _settings: AccountsPanel(),
     "chat": lambda _settings: ChatPanel(),
 }
@@ -59,5 +61,6 @@ __all__ = [
     "ScenesPanel",
     "StatsPanel",
     "TotalsPanel",
+    "TreatsPanel",
     "make_panel",
 ]
