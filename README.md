@@ -56,7 +56,7 @@ The app was the desk until December 2026, and the repo was `castwright/desk`. Wh
 
 ## What's in it
 
-- **The engine link** — the API's WebSocket, with its state and events, reconnecting on its own (1 s, doubling to 8 s). A token the engine turns down stops the retries and asks again.
+- **The engine link** — the API's WebSocket, with its state and events, reconnecting on its own (1 s, doubling to 8 s). When a connection fails, it asks the engine (`GET /status` with the token) before blaming the token: only a 401 stops the retries and asks again, so an engine restart never reads as a wrong token. For this machine's engine, a 401 first rereads the engine's token file and reconnects if the token changed.
 - **Docks** — every panel is a Qt dock: tab it, split it, pop it out into its own window, double-click the title to put it back. The Docks menu shows and hides them, and resets the layout. Web pages (chat, alerts) can be docks too; one loads its page only while it's showing.
 - **Layouts per profile, on the engine** — `GET`/`PUT /profiles/{profile}/layout`. The booth keeps its layout under `castwright-desk-qt` in that document and leaves the rest alone. Move something in one booth and the others follow.
 - **The top bar** — engine and status, the profile switcher, and a hold to go live or to end. When the engine won't go live, its preflight problems are listed in its own words, with **Go live anyway** for the ones it lets you override.
