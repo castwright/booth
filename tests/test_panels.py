@@ -71,7 +71,7 @@ class Rig:
         self.engine = Engine(
             Connection("http://127.0.0.1:4499", "t"),
             socket_factory=factory,
-            reachable=lambda _u, d: d(False),
+            check=lambda _c, d: d("down"),
             parent=owner,
         )
 

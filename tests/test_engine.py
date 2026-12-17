@@ -68,9 +68,9 @@ def make(conn=CONN, **kw) -> Engine:
     return Engine(conn, parent=_owner[0], **kw)
 
 
-def opened(qtbot, reachable=lambda _url, done: done(False)):
+def opened(qtbot, check=lambda _c, done: done("down")):
     sockets = Sockets()
-    e = make(socket_factory=sockets, reachable=reachable)
+    e = make(socket_factory=sockets, check=check)
     changes: list[str] = []
     e.changed.connect(changes.append)
     e.start()
@@ -166,13 +166,134 @@ def test_reconnect_backs_off_and_resets_once_in(qtbot, fast_retry):
 
 
 def test_a_refused_token_stops_and_asks(qtbot, fast_retry):
-    e, sockets, _ = opened(qtbot, reachable=lambda _url, done: done(True))
+    e, sockets, _ = opened(qtbot, check=lambda _c, done: done("refused"))
     sockets.last.disconnected.emit()  # was in: an engine restart, so retry
     qtbot.waitUntil(lambda: len(sockets.made) == 2)
     sockets.last.disconnected.emit()  # never got in, and the engine answers: the token
     assert e.phase == UNAUTHORIZED
     qtbot.wait(150)
     assert len(sockets.made) == 2
+
+
+def test_an_engine_back_from_a_restart_isnt_a_wrong_token(qtbot, fast_retry):
+    # castwright/booth#121: the retry's socket fails while the engine is still coming back,
+    # and by the time the booth asks, the engine is up and takes the token. That's a restart.
+    e, sockets, _ = opened(qtbot, check=lambda _c, done: done("ok"))
+    sockets.last.disconnected.emit()  # the engine went down
+    qtbot.waitUntil(lambda: len(sockets.made) == 2)
+    sockets.last.disconnected.emit()  # never got in, but the token is fine
+    assert e.phase == RECONNECTING
+    qtbot.waitUntil(lambda: len(sockets.made) == 3)
+    sockets.last.connected.emit()
+    assert e.phase == OPEN
+
+
+def test_an_engine_thats_down_keeps_being_retried(qtbot, fast_retry):
+    e, sockets, _ = opened(qtbot, check=lambda _c, done: done("down"))
+    sockets.last.disconnected.emit()
+    for n in (2, 3, 4):
+        qtbot.waitUntil(lambda n=n: len(sockets.made) == n)
+        sockets.last.disconnected.emit()
+        assert e.phase == RECONNECTING
+
+
+def test_the_check_gets_the_connection_with_its_token(qtbot, fast_retry):
+    seen = []
+    _e, sockets, _ = opened(qtbot, check=lambda c, done: (seen.append(c), done("down")))
+    sockets.last.disconnected.emit()
+    qtbot.waitUntil(lambda: len(sockets.made) == 2)
+    sockets.last.disconnected.emit()
+    assert seen == [CONN]
+
+
+def test_a_refused_token_is_swapped_for_a_changed_token_file(qtbot, fast_retry):
+    sockets = Sockets()
+    e = make(
+        socket_factory=sockets,
+        check=lambda c, done: done("refused" if c.token == "tok" else "ok"),
+        fresh_token=lambda: "new",
+    )
+    e.start()
+    sockets.last.disconnected.emit()  # never got in: the token on disk is a new one
+    assert e.phase != UNAUTHORIZED
+    assert len(sockets.made) == 2
+    assert sockets.last.url == "ws://127.0.0.1:1/ws?token=new"
+    assert e.conn.token == "new"
+    sockets.last.connected.emit()
+    assert e.phase == OPEN
+
+
+def test_an_unchanged_token_file_still_asks(qtbot, fast_retry):
+    sockets = Sockets()
+    e = make(
+        socket_factory=sockets, check=lambda _c, done: done("refused"), fresh_token=lambda: "tok"
+    )
+    e.start()
+    sockets.last.disconnected.emit()
+    assert e.phase == UNAUTHORIZED
+    qtbot.wait(150)
+    assert len(sockets.made) == 1
+
+
+class _Status(QObject):
+    """A one-route HTTP server for the real token check: ``/status`` answers 401 unless the
+    bearer token is ``good``."""
+
+    def __init__(self) -> None:
+        import http.server
+        import threading
+
+        super().__init__(_owner[0])
+        seen = self.seen = []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append((self.path, self.headers.get("Authorization")))
+                ok = self.headers.get("Authorization") == "Bearer good"
+                self.send_response(200 if ok else 401)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *_):
+                pass
+
+        self.httpd = http.server.HTTPServer(("127.0.0.1", 0), H)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def stop(self) -> None:
+        if self.httpd is not None:
+            self.httpd.shutdown()
+            self.httpd.server_close()
+            self.httpd = None
+
+
+@pytest.mark.parametrize(("token", "want"), [("good", "ok"), ("bad", "refused")])
+def test_the_real_check_asks_status_with_the_token(qtbot, token, want):
+    server = _Status()
+    conn = Connection(f"http://127.0.0.1:{server.port}", token)
+    e = make(conn)
+    got = []
+    e._check_token_http(conn, got.append)
+    qtbot.waitUntil(lambda: bool(got), timeout=5000)
+    assert got == [want]
+    assert server.seen == [("/status", f"Bearer {token}")]
+    server.stop()
+
+
+def test_the_real_check_says_down_when_nothing_answers(qtbot):
+    import socket
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]  # free once closed: nothing listens there
+    conn = Connection(f"http://127.0.0.1:{port}", "tok")
+    e = make(conn)
+    got = []
+    e._check_token_http(conn, got.append)
+    qtbot.waitUntil(lambda: bool(got), timeout=5000)
+    assert got == ["down"]
 
 
 def test_stop_closes_and_stays_down(qtbot, fast_retry):
@@ -215,7 +336,7 @@ class FakeEngine(QObject):
 def test_it_survives_an_engine_restart(qtbot, fast_retry):
     fake = FakeEngine()
     port = fake.port
-    e = make(Connection(f"http://127.0.0.1:{port}", "tok"), reachable=lambda _u, done: done(False))
+    e = make(Connection(f"http://127.0.0.1:{port}", "tok"), check=lambda _c, done: done("down"))
     changes: list[str] = []
     e.changed.connect(changes.append)
     e.start()

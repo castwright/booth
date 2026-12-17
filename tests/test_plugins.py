@@ -31,7 +31,7 @@ def connect(fake, owner) -> Engine:
     e = Engine(
         Connection("http://127.0.0.1:4499", "t"),
         socket_factory=fake.socket_factory,
-        reachable=lambda _u, d: d(False),
+        check=lambda _c, d: d("down"),
         parent=owner,
     )
     e.http = fake.http

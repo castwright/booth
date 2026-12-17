@@ -27,6 +27,7 @@ from .connection import Connection, ConnectionStore, SavedConnectionError
 from .editor import SceneEditor
 from .engine import Engine
 from .layouts import LAYOUT_VERSION, LayoutSync
+from .local_engine import this_machines_engine
 from .panels import PanelWidget, TotalsPanel, make_panel
 from .plugins import PluginManager, plugin_dock_id, plugin_docks, resolve_plugin_url
 from .preview import PreviewPanel
@@ -394,7 +395,7 @@ class MainWindow(QMainWindow):
         if self.sync is not None:
             self.sync.dispose()
             self.sync.deleteLater()
-        e = Engine(conn, parent=self)
+        e = Engine(conn, fresh_token=_token_file_for(conn), parent=self)
         self.engine = e
         sync = self.sync = LayoutSync(self, e, self.local, conn.url, parent=self)
         e.changed.connect(self._engine_changed)
@@ -481,3 +482,18 @@ class MainWindow(QMainWindow):
         if self.engine is not None:
             self.engine.stop()
         super().closeEvent(event)
+
+
+def _token_file_for(conn: Connection):
+    """For this machine's own engine (``127.0.0.1:4466``), a reader of its token file, so a
+    refused token is checked against the file before the booth asks (castwright/booth#121).
+    ``None`` for any other engine."""
+    here = this_machines_engine()
+    if here is None or here.url != conn.url:
+        return None
+
+    def fresh() -> str | None:
+        again = this_machines_engine()
+        return again.token if again else None
+
+    return fresh

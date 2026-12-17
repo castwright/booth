@@ -34,8 +34,16 @@ OPEN = "open"
 RECONNECTING = "reconnecting"
 UNAUTHORIZED = "unauthorized"
 
+# What a token check (:meth:`Engine._check_token_http`) found, after a socket that never got in.
+TOKEN_OK = "ok"  # the engine took the token: it was restarting, so try again
+TOKEN_REFUSED = "refused"  # the engine said 401: the token is wrong
+ENGINE_DOWN = "down"  # nothing answered
+
 Ok = Callable[[Any], None]
 Err = Callable[[str], None]
+#: ``check(conn, done)`` asks the engine whether it takes ``conn``'s token and calls ``done``
+#: with :data:`TOKEN_OK`, :data:`TOKEN_REFUSED` or :data:`ENGINE_DOWN`.
+Check = Callable[[Connection, Callable[[str], None]], None]
 
 
 def _make_socket(parent: QObject) -> Any:
@@ -190,7 +198,8 @@ class Engine(QObject):
         self,
         conn: Connection,
         socket_factory: Callable[[QObject], Any] = _make_socket,
-        reachable: Callable[[str, Callable[[bool], None]], None] | None = None,
+        check: Check | None = None,
+        fresh_token: Callable[[], str | None] | None = None,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
@@ -198,7 +207,10 @@ class Engine(QObject):
         self.state = empty_state()
         self.phase = CONNECTING
         self._socket_factory = socket_factory
-        self._reachable = reachable or self._reachable_http
+        self._check = check or self._check_token_http
+        # For this machine's own engine: rereads its token file, so a token that changed on
+        # disk is picked up without asking (castwright/booth#121).
+        self._fresh_token = fresh_token
         self._ws: Any = None
         self._opened = False
         self._next_id = 1
@@ -287,33 +299,55 @@ class Engine(QObject):
             self._schedule_retry()
             return
 
-        # Never got in. If the engine answers anyway, it's the token: don't hammer it, ask.
-        def answered(up: bool) -> None:
+        # Never got in. Ask the engine whether it takes the token before deciding anything:
+        # a socket that fails while the engine is still coming back from a restart, with the
+        # engine up a moment later, looks the same from here as a wrong token
+        # (castwright/booth#121). Only a 401 means the token; don't hammer it then, ask.
+        conn = self.conn
+
+        def checked(found: str) -> None:
             if self._stopped or self._ws is not None or self._retry.isActive():
                 return
-            if up:
+            if self.conn is not conn:
+                return  # the connection changed while the check was out
+            if found == TOKEN_REFUSED:
+                fresh = self._fresh_token() if self._fresh_token else None
+                if fresh and fresh != conn.token:
+                    _log.info("the engine's token file changed: reconnecting with it")
+                    self.conn = Connection(url=conn.url, token=fresh)
+                    self._retry_ms = RETRY_MIN_MS
+                    self._set_phase(RECONNECTING)
+                    self._connect()
+                    return
                 self._set_phase(UNAUTHORIZED)
             else:
                 self._schedule_retry()
 
-        self._reachable(self.conn.url, answered)
+        self._check(conn, checked)
 
     def _schedule_retry(self) -> None:
         self._set_phase(RECONNECTING)
         self._retry.start(self._retry_ms)
         self._retry_ms = min(self._retry_ms * 2, RETRY_MAX_MS)
 
-    def _reachable_http(self, url: str, done: Callable[[bool], None]) -> None:
-        """Whether anything answers on ``/health``, to tell a wrong token from an engine
-        that's down."""
-        req = QNetworkRequest(QUrl(url + "/health"))
+    def _check_token_http(self, conn: Connection, done: Callable[[str], None]) -> None:
+        """Whether the engine takes ``conn``'s token: ``GET /status`` with it as a bearer
+        header. A 401 is a wrong token; any other answer means the token got past the
+        engine's check (it was restarting, or busy); no answer means it's down."""
+        req = QNetworkRequest(QUrl(conn.http_url("/status")))
+        req.setRawHeader(b"Authorization", f"Bearer {conn.token}".encode())
         req.setTransferTimeout(3000)
         reply = self._net.get(req)
 
         def finished() -> None:
             status = reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
             reply.deleteLater()
-            done(status is not None)
+            if status is None:
+                done(ENGINE_DOWN)
+            elif int(status) == 401:
+                done(TOKEN_REFUSED)
+            else:
+                done(TOKEN_OK)
 
         reply.finished.connect(finished)
 
