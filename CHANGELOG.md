@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.8](https://github.com/castwright/booth/compare/v0.1.7...v0.1.8) (2026-12-17)
+
+
+### Bug Fixes
+
+* **engine:** check the token before calling it wrong after an engine restart ([870ba3e](https://github.com/castwright/booth/commit/870ba3e103e961d64a2b4a4a9e16f843cb8ed66b))
+* **engine:** check the token before calling it wrong after an engine restart ([5df15f0](https://github.com/castwright/booth/commit/5df15f0d3552fe10908cf253f464dd8880d85377))
+
 ## [0.1.7](https://github.com/castwright/booth/compare/v0.1.6...v0.1.7) (2026-12-16)
 
 
