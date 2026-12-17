@@ -29,7 +29,7 @@ def rig(qtbot, owner, quick_hold):
     e = Engine(
         Connection("http://127.0.0.1:4499", "t"),
         socket_factory=factory,
-        reachable=lambda _u, d: d(True),
+        check=lambda _c, d: d("refused"),
         parent=owner,
     )
     bar = TopBar()
