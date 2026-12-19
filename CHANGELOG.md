@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.11](https://github.com/castwright/booth/compare/v0.1.10...v0.1.11) (2026-12-19)
+
+
+### Bug Fixes
+
+* **window:** show dock tabs' whole names with scroll arrows and say "Hold to go live" on one line ([1d4cf52](https://github.com/castwright/booth/commit/1d4cf5231a66489a458c6bdb000828ea3c9affe9))
+* **window:** show dock tabs' whole names with scroll arrows and say "Hold to go live" on one line ([773249a](https://github.com/castwright/booth/commit/773249a5b727f407e4e03137327bdc57d95e2c7c))
+
 ## [0.1.10](https://github.com/castwright/booth/compare/v0.1.9...v0.1.10) (2026-12-19)
 
 
