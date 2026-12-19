@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.10](https://github.com/castwright/booth/compare/v0.1.9...v0.1.10) (2026-12-19)
+
+
+### Bug Fixes
+
+* **editor:** empty the layer list without signals so losing the engine can't free its rows twice ([1d41584](https://github.com/castwright/booth/commit/1d4158469f51523307334c50dd50e9964426b593))
+* **editor:** empty the layer list without signals so losing the engine can't free its rows twice ([3d20bd5](https://github.com/castwright/booth/commit/3d20bd5c0db14584db5669c973f5e0ed8d6b3898))
+
 ## [0.1.9](https://github.com/castwright/booth/compare/v0.1.8...v0.1.9) (2026-12-19)
 
 
