@@ -675,6 +675,22 @@ def test_without_an_engine_it_says_so(qtbot):
     assert not panel.undo_btn.isEnabled()
 
 
+@pytest.mark.parametrize("index", [0, 1, 2])
+def test_losing_the_engine_with_a_layer_selected_says_not_connected(ed, qtbot, index):
+    # The desk died with SIGSEGV when the engine restarted under it (booth#132): emptying
+    # the layer list moved the selection onto the next row, that "picked" it, and the pick
+    # emptied the list again from inside the first clear, freeing rows twice.
+    ed.select(index)
+    assert ed.layers.selectedItems()
+    picked = []
+    ed.layers.picked.connect(lambda row: picked.append(row))
+    ed.sock.disconnected.emit()
+    assert not ed.is_open
+    assert layer_names(ed) == ["Not connected"]
+    assert picked == []
+    assert ed.sel == index  # still picked for when the engine comes back
+
+
 def test_layers_and_transform_go_under_the_canvas_when_the_editor_is_tall_and_narrow(ed, qtbot):
     # The left column of the default layout on the bench's small display (booth#24).
     ed.resize(787, 675)

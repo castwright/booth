@@ -190,6 +190,16 @@ class LayerTree(QTreeWidget):
         if len(rows) == 1:
             self.picked.emit(rows[0])
 
+    def clear(self) -> None:
+        """Empties the list without a word. Emptying it moves the selection from row to row as
+        the rows go, and a pick heard then re-renders, emptying the list again from inside this
+        clear: the rows get freed twice, and the desk crashes (booth#132)."""
+        was = self.blockSignals(True)
+        try:
+            super().clear()
+        finally:
+            self.blockSignals(was)
+
     def keyPressEvent(self, event: QKeyEvent) -> None:
         row = self.currentItem()
         key = event.key()
