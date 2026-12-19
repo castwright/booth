@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.9](https://github.com/castwright/booth/compare/v0.1.8...v0.1.9) (2026-12-19)
+
+
+### Bug Fixes
+
+* **sources:** keep each row's health line room so the list stops jumping when a page's fps drops to 0 ([9246a97](https://github.com/castwright/booth/commit/9246a97867601485eaa11e6340753ba322a6f904))
+* **sources:** keep each row's health line room so the list stops jumping when a page's fps drops to 0 ([5ad9b09](https://github.com/castwright/booth/commit/5ad9b09b04268e82f998e66c6647be381733363c))
+
 ## [0.1.8](https://github.com/castwright/booth/compare/v0.1.7...v0.1.8) (2026-12-17)
 
 
