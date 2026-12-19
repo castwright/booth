@@ -92,6 +92,12 @@ class Row(QWidget):
         self.name.setTextFormat(Qt.TextFormat.PlainText)
         self.pill = Pill()
         self.meta = muted_label()
+        # Keep the line's room while it's empty: a page that repaints only on a change flips
+        # between 0 and a few fps every update, and a row that grew and shrank with it made
+        # the whole list below it jump.
+        policy = self.meta.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self.meta.setSizePolicy(policy)
         grid = QGridLayout(self)
         grid.setContentsMargins(0, 6, 0, 6)
         grid.setHorizontalSpacing(10)
