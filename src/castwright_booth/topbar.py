@@ -253,13 +253,13 @@ class TopBar(QWidget):
         self.hold.style().polish(self.hold)
         if not self.busy:
             if not live:
-                self.hold.setText("Go live\nno outputs")
+                self.hold.setText("No outputs to go live on")
             elif on:
                 since = live.get("since_unix") or time.time()
                 self.hold.setText(f"LIVE {clock(time.time() - since)}\nhold to end")
                 self.anyway.hide()
             else:
-                self.hold.setText("Go live\nhold")
+                self.hold.setText("Hold to go live")
         self.render_preflight()
 
     def _clock(self) -> None:

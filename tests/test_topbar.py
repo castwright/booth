@@ -96,6 +96,8 @@ def test_a_short_press_does_nothing(qtbot, rig):
 
 def test_holding_goes_live_then_holding_ends(qtbot, rig):
     bar, _e, _send, calls, reply, _ = rig
+    # One line that says what to do, not "Go live" over a bare "hold".
+    assert bar.hold.text() == "Hold to go live"
     hold(qtbot, bar, 150)
     assert [c["params"] for c in calls() if c["method"] == "live.set"] == [
         {"live": True, "force": False}

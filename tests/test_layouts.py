@@ -270,3 +270,28 @@ def test_the_local_store_keeps_layouts_per_engine_and_profile(settings):
     assert store.get("http://e:1#show") == "A"
     assert store.get("http://e:1") == "B"
     assert store.get("http://other:1#show") is None
+
+
+def _dock_tab_bars(w):
+    from PySide6.QtWidgets import QTabBar
+
+    return [b for b in w.findChildren(QTabBar) if b.parent() is w]
+
+
+def test_dock_tabs_say_their_whole_name_and_scroll(qtbot, settings):
+    # Ten panels tabbed in one column squeezed their names to "Ch…" and "Sou…" on the bench.
+    w = MainWindow(settings=settings)
+    qtbot.addWidget(w)
+    w.resize(1280, 800)
+    w.show()
+    bars = _dock_tab_bars(w)
+    assert bars, "the default layout tabs docks together"
+    for bar in bars:
+        assert bar.elideMode() == Qt.TextElideMode.ElideNone
+        assert bar.usesScrollButtons()
+    # A tab group made later (a dock moved onto another) gets the same.
+    w.tabifyDockWidget(w.docks["scenes"], w.docks["mixer"])
+    qtbot.wait(50)
+    for bar in _dock_tab_bars(w):
+        assert bar.elideMode() == Qt.TextElideMode.ElideNone
+        assert bar.usesScrollButtons()

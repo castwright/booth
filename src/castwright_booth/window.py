@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenuBar,
     QMessageBox,
+    QTabBar,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -83,6 +84,14 @@ class SettingsStore:
         self._s.setValue(f"layouts/{key.replace('/', '|')}", value)
 
 
+def _tidy_dock_tabs(bar: QTabBar) -> None:
+    """Dock tabs say their whole name, and scroll past the column's width. Ten panels tabbed
+    into one column on the bench's small display squeezed theirs to "Ch…" and "Sou…"."""
+    bar.setElideMode(Qt.TextElideMode.ElideNone)
+    bar.setUsesScrollButtons(True)
+    bar.setExpanding(False)
+
+
 class MainWindow(QMainWindow):
     def __init__(
         self,
@@ -144,6 +153,9 @@ class MainWindow(QMainWindow):
         if isinstance(geometry, QByteArray):
             self.restoreGeometry(geometry)
         self.installEventFilter(self)
+        for bar in self.findChildren(QTabBar):
+            if bar.parent() is self:
+                _tidy_dock_tabs(bar)
 
     # ---- docks ----
 
@@ -273,6 +285,9 @@ class MainWindow(QMainWindow):
         )
         if separator or floating:
             self._layout_changed()
+        # Docks tabbed together later get a new tab bar: the same treatment.
+        if t == QEvent.Type.ChildPolished and obj is self and isinstance(event.child(), QTabBar):
+            _tidy_dock_tabs(event.child())
         return super().eventFilter(obj, event)
 
     def reset_layout(self) -> None:
