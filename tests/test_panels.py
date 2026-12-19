@@ -332,6 +332,16 @@ def test_sources_show_state_and_health(rig):
     panel.grab()
 
 
+def test_a_row_keeps_its_height_when_its_health_line_empties(rig):
+    panel = rig.start(HealthPanel("sources"))
+    row = panel.rows[0]
+    row.show_unit("Intro", {"state": "live", "fps": 2.0}, "source")
+    with_line = row.sizeHint().height()
+    row.show_unit("Intro", {"state": "live", "fps": 0}, "source")
+    assert row.meta.text() == ""
+    assert row.sizeHint().height() == with_line
+
+
 def test_destinations_list_outputs_then_recordings(rig):
     panel = rig.start(HealthPanel("destinations"))
     assert rows(panel) == [("Twitch", "off air", ""), ("Recording", "off air", "")]
