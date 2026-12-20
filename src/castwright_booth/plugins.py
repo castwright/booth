@@ -15,7 +15,8 @@ goes over the API token the booth already holds:
   named after the plugin is its token. The secret is shown once, in
   :class:`~castwright_booth.tokens.SecretDialog`, and kept nowhere.
 
-:class:`PluginManager` is a window with three tabs: Plugins, Providers and API tokens (the
+:class:`PluginManager` is a window with four tabs: Plugins, Providers, Event rules
+(:class:`~castwright_booth.rules.RulesPanel`, castwright/castwright#683) and API tokens (the
 :class:`~castwright_booth.tokens.TokensPanel` booth#77 added, which was built to be a tab).
 """
 
@@ -51,6 +52,7 @@ from PySide6.QtWidgets import (
 
 from .engine import PLUGIN_UP
 from .panels.base import PanelWidget, color, muted_label, restyle
+from .rules import RulesPanel
 from .tokens import LIVE_SCOPE, SecretDialog, TokensPanel
 from .urldocks import PLUGIN_SCHEME, plugin_of
 
@@ -917,11 +919,11 @@ class ProvidersPanel(PanelWidget):
 
 # ---- the window ----
 
-TABS = ("plugins", "providers", "tokens")
+TABS = ("plugins", "providers", "rules", "tokens")
 
 
 class PluginManager(QDialog):
-    """Booth → Plugins…: plugins, providers and API tokens, as tabs."""
+    """Booth → Plugins…: plugins, providers, event rules and API tokens, as tabs."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -933,9 +935,11 @@ class PluginManager(QDialog):
         self.tabs.setObjectName("plugin-manager-tabs")
         self.plugins = PluginsPanel()
         self.providers = ProvidersPanel()
+        self.rules = RulesPanel()
         self.tokens = TokensPanel()
         self.tabs.addTab(self.plugins, "Plugins")
         self.tabs.addTab(self.providers, "Providers")
+        self.tabs.addTab(self.rules, "Event rules")
         self.tabs.addTab(self.tokens, "API tokens")
         col.addWidget(self.tabs, 1)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
@@ -944,7 +948,7 @@ class PluginManager(QDialog):
         col.addWidget(buttons)
 
     def set_engine(self, engine: Any) -> None:
-        for panel in (self.plugins, self.providers, self.tokens):
+        for panel in (self.plugins, self.providers, self.rules, self.tokens):
             panel.set_engine(engine)
 
     def show_tab(self, tab: str) -> None:
