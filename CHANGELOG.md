@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.12](https://github.com/castwright/booth/compare/v0.1.11...v0.1.12) (2026-12-21)
+
+
+### Features
+
+* **plugins:** an Event rules tab for stream-event rules that fire plugin actions ([2a0f31a](https://github.com/castwright/booth/commit/2a0f31a982026b7153d4521eb436633490b08500))
+* **plugins:** an Event rules tab for stream-event rules that fire plugin actions ([47b9268](https://github.com/castwright/booth/commit/47b926837149564f17cfd90d570c3e23785cec85))
+
 ## [0.1.11](https://github.com/castwright/booth/compare/v0.1.10...v0.1.11) (2026-12-19)
 
 
