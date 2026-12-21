@@ -1,6 +1,7 @@
 """A fake engine that speaks the plugin API's admin side (castwright/castwright
 ``docs/plugin-api.md`` §5, §6, §10): ``plugins.*``, ``providers.*``, ``POST /tokens`` and the
-``plugin.state`` / ``providers`` events. It answers over a :class:`FakeSocket` as soon as a
+``plugin.state`` / ``providers`` events, plus the event rules (``stream-events.actions*``,
+castwright/castwright#683). It answers over a :class:`FakeSocket` as soon as a
 call is sent, so the booth's real :class:`~castwright_booth.engine.Engine` client is what the
 tests drive."""
 
@@ -65,7 +66,22 @@ def default_plugins() -> dict[str, dict[str, Any]]:
         permissions=["state:read", "chat:publish", "events:publish:twitch", "scenes:switch"],
         offers={
             "docks": [{"id": "dock", "name": "Echo dock", "path": "/dock"}],
-            "actions": [{"id": "echo.say", "name": "Say"}],
+            "actions": [
+                {"id": "echo.say", "name": "Say"},
+                {
+                    "id": "echo.boom",
+                    "name": "Boom",
+                    "description": "An emote explosion",
+                    "params": {
+                        "type": "object",
+                        "required": ["emote"],
+                        "properties": {
+                            "emote": {"type": "string", "description": "Which emote"},
+                            "count": {"type": "integer"},
+                        },
+                    },
+                },
+            ],
         },
         base_url="http://127.0.0.1:3199",
     )
@@ -101,8 +117,23 @@ class AnsweringSocket(FakeSocket):
 
 
 class FakePluginEngine:
-    def __init__(self, plugins=None, providers=None, has_plugins: bool = True) -> None:
+    def __init__(
+        self, plugins=None, providers=None, has_plugins: bool = True, has_rules: bool = True
+    ) -> None:
         self.plugins = plugins if plugins is not None else default_plugins()
+        self.has_rules = has_rules
+        #: The event rules, as `[[alerts.actions]]` holds them.
+        self.rules: list[dict[str, Any]] = [
+            {
+                "id": "raid-echo",
+                "kind": "raid",
+                "min": 5,
+                "plugin": "echo",
+                "action": "echo.say",
+                "params": {"text": "{user_login} raided with {viewers}"},
+            },
+            {"id": "ghost", "enabled": False, "kind": "follow", "plugin": "ghost", "action": "boo"},
+        ]
         self.providers = dict(providers if providers is not None else SLOTS)
         self.has_plugins = has_plugins
         self.logs = {"echo": list(ECHO_LOG)}
@@ -212,7 +243,80 @@ class FakePluginEngine:
             raise CallFailed(404, f"no plugin `{pid}`")
         return self.plugins[pid]
 
+    # ---- event rules ----
+
+    def offered(self) -> list[dict[str, Any]]:
+        """``plugins.actions``: the running plugins' actions."""
+        out = []
+        for pid, p in self.plugins.items():
+            acts = p["offers"].get("actions") or []
+            if p["state"] in ("running", "degraded") and acts:
+                out.append({"id": pid, "name": p["name"], "actions": copy.deepcopy(acts)})
+        return out
+
+    def rule_listing(self) -> dict[str, Any]:
+        running = {p["id"]: p for p in self.offered()}
+        rules = []
+        for i, r in enumerate(self.rules):
+            v = copy.deepcopy(r)
+            v["id"] = r.get("id") or f"{r['kind']}-{i + 1}"
+            v["enabled"] = r.get("enabled", True)
+            p = running.get(r["plugin"])
+            why = None
+            if r["plugin"] not in self.plugins:
+                why = f"no plugin `{r['plugin']}` is installed"
+            elif p is None:
+                why = f"`{r['plugin']}` isn't running"
+            elif not any(a["id"] == r["action"] for a in p["actions"]):
+                why = f"`{r['plugin']}` doesn't offer `{r['action']}` right now"
+            v["ready"] = why is None
+            if why:
+                v["why"] = why
+            rules.append(v)
+        return {"rules": rules, "plugins": self.offered()}
+
+    KINDS = ("follow", "sub", "resub", "gift", "cheer", "raid", "redemption", "member")
+
+    def handle_rules(self, method: str, params: dict[str, Any]) -> Any:
+        if not self.has_rules:
+            raise CallFailed(404, f"unknown method `{method}`")
+        if method == "stream-events.actions":
+            return self.rule_listing()
+        if method == "stream-events.actions.set":
+            problems = []
+            for i, r in enumerate(params["rules"]):
+                if set(r) & {"ready", "why"}:
+                    problems.append(f"alerts.actions[{i}]: unknown field")
+                if r.get("kind") not in self.KINDS:
+                    problems.append(
+                        f"alerts.actions[{i}].kind `{r.get('kind')}` isn't a stream event kind"
+                    )
+                if r.get("min") is not None and r.get("kind") in ("follow", "redemption"):
+                    problems.append(f"alerts.actions[{i}].min: a {r['kind']} has no amount")
+            if problems:
+                raise CallFailed(400, "; ".join(problems))
+            self.rules = copy.deepcopy(params["rules"])
+            self.emit("scene.edited", {"change": {"op": {"op": "set-event-actions"}}})
+            out = self.rule_listing()
+            out["change"] = {"op": {"op": "set-event-actions"}}
+            return out
+        if method == "stream-events.actions.test":
+            listing = self.rule_listing()["rules"]
+            r = next((r for r in listing if r["id"] == params.get("rule")), None)
+            if r is None:
+                raise CallFailed(404, f"no event rule `{params.get('rule')}`")
+            fired = {"rule": r["id"], "plugin": r["plugin"], "action": r["action"]}
+            if r["ready"]:
+                fired["params"] = r.get("params") or {}
+                fired["result"] = {"echo": params.get("user_login")}
+            else:
+                fired["error"] = {"code": 503, "message": r["why"]}
+            return {"event": {"kind": params["kind"], "test": True}, "fired": [fired]}
+        raise CallFailed(404, f"unknown method `{method}`")
+
     def handle(self, method: str, params: dict[str, Any]) -> Any:
+        if method.startswith("stream-events.actions"):
+            return self.handle_rules(method, params)
         plugin_methods = method.startswith(("plugins.", "providers."))
         if plugin_methods and not self.has_plugins:
             raise CallFailed(404, f"unknown method `{method}`")
