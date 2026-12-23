@@ -235,6 +235,7 @@ ENGINE_SCOPES = (
     "live:control",
     "record:control",
     "markers:write",
+    "predictions:run",
     "stream-info:write",
     "audio:write",
     "audio:duck",

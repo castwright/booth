@@ -555,10 +555,16 @@ class Engine(QObject):
             self._take_alerts(se.get("alerts") if isinstance(se, dict) else None, emit=False)
             self._take_goals(d.get("goals"), emit=False)
             self._take_polls(d.get("polls"), emit=False)
-            # Predictions aren't in `hello`: ask, and older engines say no.
+            # Predictions are in `hello` since castwright/castwright#777. An older engine
+            # leaves the key out, so ask. `null` means they aren't set up: ask then too, so
+            # the panel can say why in the engine's words.
             s["predictions"] = None
             s["predictions_why"] = None
-            self.fetch_predictions()
+            hp = d.get("predictions")
+            if isinstance(hp, dict) and "limits" in hp:
+                self._take_predictions(hp, emit=False)
+            else:
+                self.fetch_predictions()
             self.state["credits"] = None
             self._take_credits(se, emit=False)
             # This connection hears about the counts from now on; the reply has them as now.
@@ -963,8 +969,8 @@ class Engine(QObject):
 
         self.call("predictions.get", ok=self._take_predictions, err=failed)
 
-    def _take_predictions(self, d: Any) -> None:
-        """``predictions.get``'s payload, whole."""
+    def _take_predictions(self, d: Any, emit: bool = True) -> None:
+        """``predictions.get``'s payload, whole (from the reply or ``hello``)."""
         if isinstance(d, dict) and "limits" in d:
             p = d.get("prediction")
             self.state["predictions"] = {
@@ -976,7 +982,8 @@ class Engine(QObject):
             self.state["predictions_why"] = None
         else:
             self.state["predictions"] = None
-        self.changed.emit("predictions")
+        if emit:
+            self.changed.emit("predictions")
 
     def _take_prediction(self, p: Any) -> None:
         """The prediction from a ``prediction`` event or a ``predictions.*`` reply. A settled

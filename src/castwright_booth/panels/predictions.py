@@ -9,8 +9,10 @@ stops new ones. **Yes** or **No** settles it and pays the winners out of the pot
 here. The job on the bench going fixed or dead settles it by itself, unless the engine's
 ``auto_resolve`` is off.
 
-The totals come in live from the engine's ``prediction`` event. Opening, locking and settling
-need an ``admin`` token; following it needs only ``events:read``.
+Where it stands comes in ``hello`` (castwright/castwright#777; an older engine is asked with
+``predictions.get``), then live from the engine's ``prediction`` event. Opening, locking and
+settling need ``predictions:run`` (``admin`` on engines before it); following it needs only
+``events:read``.
 """
 
 from __future__ import annotations

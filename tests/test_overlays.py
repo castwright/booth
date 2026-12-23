@@ -53,6 +53,25 @@ INDEX = {
                 {"name": "glow", "type": "colour", "default": "#fff", "label": "Not a type yet"},
             ],
         },
+        # The prediction card (castwright/castwright#777), as the engine lists it.
+        {
+            "name": "predictions",
+            "path": "/overlays/predictions",
+            "title": "Prediction",
+            "description": "\"Will it live?\" on the job on the bench.",
+            "options": [
+                {"name": "hold", "type": "int", "min": 0, "max": 120, "default": "15",
+                 "label": "Hold result",
+                 "help": "Seconds the result stays up after it's settled."},
+                {"name": "numbers", "type": "choice", "choices": ["points", "percent", "both"],
+                 "default": "both", "label": "Numbers",
+                 "help": "Points on each side, a share of the pot, or both."},
+                {"name": "bettors", "type": "flag", "default": "on", "label": "Bettors",
+                 "help": "How many viewers bet each way."},
+                {"name": "device", "type": "flag", "default": "on", "label": "Device",
+                 "help": "The job's device under the question, when it was opened on one."},
+            ],
+        },
     ]
 }  # fmt: skip
 
@@ -70,7 +89,7 @@ def opts(url: str) -> list[tuple[str, str]]:
 
 def test_the_index_becomes_pages_and_options():
     pages = ov.parse_index(INDEX)
-    assert [p.name for p in pages] == ["leaderboard", "ticker"]
+    assert [p.name for p in pages] == ["leaderboard", "ticker", "predictions"]
     lb = pages[0]
     assert lb.title == "Gifter leaderboard"
     assert [(o.name, o.type) for o in lb.options] == [
@@ -91,6 +110,25 @@ def test_a_bad_index_reads_as_no_pages():
     assert ov.parse_index({"overlays": [1, {"title": "no name"}]}) == []
     # A page without a path gets the usual one.
     assert ov.parse_index({"overlays": [{"name": "credits"}]})[0].path == "/overlays/credits"
+
+
+def test_the_prediction_card_comes_with_its_options():
+    p = ov.parse_index(INDEX)[2]
+    assert (p.path, p.title) == ("/overlays/predictions", "Prediction")
+    assert [(o.name, o.type, o.default) for o in p.options] == [
+        ("hold", "int", "15"),
+        ("numbers", "choice", "both"),
+        ("bettors", "flag", "on"),
+        ("device", "flag", "on"),
+    ]
+    assert (p.options[0].min, p.options[0].max) == (0, 120)
+    assert p.options[1].choices == ("points", "percent", "both")
+    assert (
+        ov.page_url("http://e", p, {}, OVERLAY) == f"http://e/overlays/predictions?token={OVERLAY}"
+    )
+    values = {"hold": 0, "numbers": "percent", "bettors": False, "device": True}
+    assert ov.query(p, values) == [("hold", "0"), ("numbers", "percent"), ("bettors", "off")]
+    assert ov.query(p, {"hold": 500}) == [("hold", "120")]
 
 
 # ---- building the URL, one option type at a time ----
@@ -383,6 +421,7 @@ def test_the_picker_lists_every_page_with_its_options(dialog):
     assert [dialog.page_box.itemText(i) for i in range(dialog.page_box.count())] == [
         "Gifter leaderboard",
         "Ticker",
+        "Prediction",
     ]
     i = dialog.inputs
     assert isinstance(i["limit"], QSpinBox) and i["limit"].value() == 5
@@ -394,6 +433,14 @@ def test_the_picker_lists_every_page_with_its_options(dialog):
     dialog.page_box.setCurrentIndex(1)
     assert list(dialog.inputs) == ["speed"]
     assert dialog.name.text() == "Ticker"
+    dialog.page_box.setCurrentIndex(2)
+    i = dialog.inputs
+    assert list(i) == ["hold", "numbers", "bettors", "device"]
+    assert isinstance(i["hold"], QSpinBox) and i["hold"].value() == 15
+    assert (i["hold"].minimum(), i["hold"].maximum()) == (0, 120)
+    assert isinstance(i["numbers"], QComboBox) and i["numbers"].currentData() == "both"
+    assert all(isinstance(i[k], QCheckBox) and i[k].isChecked() for k in ("bettors", "device"))
+    assert dialog.name.text() == "Prediction"
 
 
 def test_the_form_builds_the_url_and_the_preview_follows(qtbot, dialog):

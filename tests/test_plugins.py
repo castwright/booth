@@ -132,6 +132,9 @@ def test_plain_words():
     # Read-only: said plainly, and never marked as changing the stream (booth#117).
     assert pm.plain("chat:feed:youtube") == "Hear YouTube chat from Castwright while live"
     assert "chat:feed:youtube" not in pm.HEAVY
+    # Opening a prediction posts in chat and puts the overlay up, and settling moves points.
+    assert pm.plain("predictions:run").startswith("Run predictions")
+    assert "predictions:run" in pm.HEAVY
 
 
 def test_enable_shows_the_permissions_in_plain_words_then_grants(manager, fake):

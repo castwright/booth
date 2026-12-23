@@ -64,12 +64,62 @@ def test_results_read_plainly():
     assert "only you can settle it" in about_text(pred(device=None))
 
 
+# ---- where it stands on connect ----
+
+
+def hello(predictions):
+    return {**HELLO, "predictions": predictions}
+
+
+def test_hello_has_it_so_nothing_is_asked(rig):
+    panel = rig.start(PredictionsPanel(), hello(payload(pred(yes=300, no=100, by=(2, 1)))))
+    assert rig.calls("predictions.get") == [], "castwright#777 sends it in hello"
+    assert panel.live_host.isVisible()
+    assert panel.live_question.text() == "Will it live?"
+    assert panel.bars["yes"][1].text() == "300 · 75% · 2 viewers"
+    assert panel.limits.text() == "Bets 10 to 10,000 points a viewer."
+    assert not panel.open.isEnabled(), "one is going"
+
+
+def test_hello_with_nothing_going_leaves_open_ready(rig):
+    done = pred("resolved", 1200, 500, (3, 2), id=1, outcome="yes")
+    panel = rig.start(PredictionsPanel(), hello(payload(recent=[done])))
+    assert rig.calls("predictions.get") == []
+    assert not panel.heading.isVisible()
+    assert panel.open.isEnabled()
+    assert not panel.live_host.isVisible()
+
+
+def test_hello_saying_not_set_up_asks_for_the_engines_words(rig):
+    panel = rig.start(PredictionsPanel(), hello(None))
+    assert rig.calls("predictions.get"), "null in hello: ask why"
+    rig.reply("predictions.get", error="predictions aren't set up on this engine", code=404)
+    assert panel.heading.text() == (
+        "Predictions aren't available: predictions aren't set up on this engine"
+    )
+    assert not panel.open.isEnabled()
+
+
+def test_hello_with_points_off_turns_it_off(rig):
+    panel = rig.start(PredictionsPanel(), hello(payload(available=False)))
+    assert rig.calls("predictions.get") == []
+    assert "Viewer points are off" in panel.heading.text()
+    assert not panel.open.isEnabled()
+
+
+def test_a_restart_takes_the_new_hello(rig):
+    panel = rig.start(PredictionsPanel(), hello(payload(pred())))
+    rig.restart(hello(payload(pred(yes=5, by=(1, 0)))))
+    assert rig.calls("predictions.get") == []
+    assert panel.bars["yes"][1].text().startswith("5 ·")
+
+
 # ---- opening ----
 
 
 def test_it_asks_on_connect_and_opens_the_configured_one(rig):
     panel = start(rig)
-    assert rig.calls("predictions.get"), "predictions aren't in hello"
+    assert rig.calls("predictions.get"), "an engine before castwright#777 has none in hello"
     assert not panel.heading.isVisible()
     assert panel.question.placeholderText() == "Question (blank: “Will it live?”)"
     assert panel.limits.text() == "Bets 10 to 10,000 points a viewer."
