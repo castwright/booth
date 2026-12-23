@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.14](https://github.com/castwright/booth/compare/v0.1.13...v0.1.14) (2026-12-23)
+
+
+### Features
+
+* **live:** markers, predictions panel and YouTube waiting-screen retry ([dbcf051](https://github.com/castwright/booth/commit/dbcf051e1d8d88b7e8b3dba1a845d58c5f1549ed))
+
 ## [0.1.13](https://github.com/castwright/booth/compare/v0.1.12...v0.1.13) (2026-12-23)
 
 
