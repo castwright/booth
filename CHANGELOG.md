@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.18](https://github.com/castwright/booth/compare/v0.1.17...v0.1.18) (2026-12-23)
+
+
+### Features
+
+* **predictions:** take the panel's state from hello, add predictions:run and test the overlay ([7945879](https://github.com/castwright/booth/commit/79458799b845df6b60261dc66477df9302e91e88))
+* **predictions:** take the panel's state from hello, add predictions:run and test the overlay ([8671753](https://github.com/castwright/booth/commit/8671753621e99a30dc41ed6b611b42ae90af7388))
+
 ## [0.1.17](https://github.com/castwright/booth/compare/v0.1.16...v0.1.17) (2026-12-23)
 
 
