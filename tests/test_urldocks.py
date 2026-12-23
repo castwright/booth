@@ -9,6 +9,7 @@ import threading
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel
+from shiboken6 import Shiboken
 
 from castwright_booth import urldocks
 from castwright_booth import window as window_module
@@ -374,10 +375,14 @@ def test_removing_the_last_dock_ends_its_renderer_and_frees_the_profile(qtbot, s
     assert renderers and 0 not in renderers
     assert all(alive(p) for p in renderers)
     assert urldocks.has_web_profile()
+    # Each dock's view and page, to check they're freed at once, not left to deleteLater.
+    held = [obj for d in (a, b) for obj in (d.view, d.view.page())]
 
     w.url_docks.remove(a.spec.id)
     assert urldocks.has_web_profile()  # B still has a page
+    assert not any(Shiboken.isValid(o) for o in held[:2])
     w.url_docks.remove(b.spec.id)
+    assert not any(Shiboken.isValid(o) for o in held)
     assert not urldocks.has_web_profile()
     qtbot.waitUntil(lambda: not any(alive(p) for p in renderers), timeout=10000)
 
