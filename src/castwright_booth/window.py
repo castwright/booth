@@ -64,6 +64,7 @@ PANELS = (
     Panel("totals", "Stream totals", "castwright/booth#27"),
     Panel("credits", "Credits", "castwright/booth#46"),
     Panel("polls", "Polls", "castwright/booth#94"),
+    Panel("predictions", "Predictions", "castwright/castwright#686"),
     Panel("treats", "Treats", "castwright/booth#93"),
     Panel("accounts", "Accounts", "castwright/booth#43"),
     Panel("chat", "Chat", "castwright/booth#29"),
@@ -227,6 +228,7 @@ class MainWindow(QMainWindow):
         self.tabifyDockWidget(d["destinations"], d["totals"])
         self.tabifyDockWidget(d["destinations"], d["credits"])
         self.tabifyDockWidget(d["destinations"], d["polls"])
+        self.tabifyDockWidget(d["destinations"], d["predictions"])
         self.tabifyDockWidget(d["destinations"], d["treats"])
         self.tabifyDockWidget(d["destinations"], d["accounts"])
         self.tabifyDockWidget(d["destinations"], d["chat"])
