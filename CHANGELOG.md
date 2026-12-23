@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.17](https://github.com/castwright/booth/compare/v0.1.16...v0.1.17) (2026-12-23)
+
+
+### Features
+
+* **mixer:** bus level and mute, meters from the [@mix](https://github.com/mix) push, gate state and strip kind ([47e0087](https://github.com/castwright/booth/commit/47e00873dc3d35407155e024854b1e01d7fa5e1b))
+* **mixer:** bus level and mute, meters from the [@mix](https://github.com/mix) push, gate state and strip kind ([e318d60](https://github.com/castwright/booth/commit/e318d600327528152ab56b679ddaaa79fb7c3a9c))
+
 ## [0.1.16](https://github.com/castwright/booth/compare/v0.1.15...v0.1.16) (2026-12-23)
 
 
