@@ -2,8 +2,9 @@
 the strip-by-bus routing grid.
 
 Everything here goes through the engine (``audio.monitor.set``, ``audio.guest.set``,
-``audio.set`` with ``sends``); the booth plays no audio itself. A ``[[bus]]``'s level and mute
-are shown but not editable: the engine has no call to change them yet.
+``audio.bus.set``, ``audio.set`` with ``sends``); the booth plays no audio itself. On an engine
+from before ``audio.bus.set`` (castwright/castwright#773), a ``[[bus]]``'s level and mute are
+shown but read-only.
 """
 
 from __future__ import annotations
@@ -38,6 +39,10 @@ GUEST = "guest"
 SEND_AFTER_MS = 60
 #: A bus fader's steps: 0 to 2 in hundredths, as a strip's. The engine takes up to 4.
 FADER_MAX = 200
+#: Why a bus's level and mute are greyed out on an engine without ``audio.bus.set``.
+OLD_ENGINE_TIP = (
+    "This engine can't change a bus's level or mute: update the engine, or set it in the show file."
+)
 #: The routing grid's choices for one send: off, before the fader, after it.
 SEND_CHOICES: tuple[tuple[str, str | None], ...] = (("—", None), ("Pre", "pre"), ("Post", "post"))
 
@@ -86,11 +91,7 @@ class BusRow(QFrame):
         self._timer.timeout.connect(lambda: self._send(volume=self.fader.value() / 100))
         if change is None:
             # Shown, not changed: the engine has no call for it.
-            self.fader.setEnabled(False)
-            self.mute.setEnabled(False)
-            tip = "The engine can't change this bus's level or mute yet; set it in the show file."
-            self.fader.setToolTip(tip)
-            self.mute.setToolTip(tip)
+            self.set_editable(False)
 
         grid = QGridLayout(self)
         grid.setContentsMargins(0, 6, 0, 6)
@@ -124,6 +125,14 @@ class BusRow(QFrame):
             self.db.setText(vol_db(v))
         self.meter.set_pct(db_to_pct(b.get("peak_db")))
 
+    def set_editable(self, editable: bool) -> None:
+        """Lets the fader and mute change the bus, or greys them out with :data:`OLD_ENGINE_TIP`
+        (an engine without the call)."""
+        tip = "" if editable else OLD_ENGINE_TIP
+        for w in (self.fader, self.mute):
+            w.setEnabled(editable)
+            w.setToolTip(tip)
+
     def _moved(self, _v: int) -> None:
         self.db.setText(vol_db(self.fader.value() / 100))
         self._timer.start()
@@ -131,6 +140,49 @@ class BusRow(QFrame):
     def _send(self, **fields: Any) -> None:
         if self.change is not None:
             self.change(**fields)
+
+
+class ProgramRow(QFrame):
+    """What goes out: Program's true peak on a meter, with its loudness and what the limiter is
+    doing. Read-only here; the master section is set in the show file."""
+
+    def __init__(self, meter_cls: type[QWidget]) -> None:
+        super().__init__()
+        self.setObjectName("bus-program")
+        col = QVBoxLayout(self)
+        col.setContentsMargins(0, 6, 0, 6)
+        col.setSpacing(4)
+        self.name = heading("Program")
+        self.meter = meter_cls()
+        self.meter.setAccessibleName("Program true peak")
+        self.readout = muted_label()
+        self.readout.setObjectName("program-readout")
+        for w in (self.name, self.meter, self.readout):
+            col.addWidget(w)
+
+    def show_program(self, p: dict[str, Any]) -> None:
+        """``p`` as ``audio.get``'s ``program`` or the meter push's ``@mix.program``."""
+        peak = num(p.get("true_peak_db"))
+        self.meter.set_pct(db_to_pct(peak))
+        bits = []
+        lufs = num(p.get("short_term_lufs"))
+        bits.append(f"{fmt_db(lufs)} LUFS" if lufs is not None else "Silent")
+        if peak is not None:
+            bits.append(f"peak {fmt_db(peak)} dBTP")
+        limiting = num(p.get("limiter_db"))
+        if limiting is not None and limiting <= -0.1:
+            bits.append(f"limiter {fmt_db(limiting)} dB")
+        self.readout.setText(" · ".join(bits))
+
+
+def num(v: Any) -> float | None:
+    """A reading as a float, or None for silence or anything that isn't a number."""
+    return float(v) if isinstance(v, int | float) and not isinstance(v, bool) else None
+
+
+def fmt_db(v: float) -> str:
+    """A level with one decimal and a true minus sign."""
+    return f"{v:.1f}".replace("-", "−")  # noqa: RUF001
 
 
 class DevicePicker(QWidget):

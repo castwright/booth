@@ -63,7 +63,12 @@ def empty_state() -> dict[str, Any]:
         # The Stats dock's numbers (`stats.get`, then a `stats` event every second). None
         # until an engine that has them answers.
         "stats": None,
+        # Each strip's peak (dBFS, None for silence) from the `audio.meters` push, by source id.
         "meters": {},
+        # The rest of the mix from the same push (castwright/castwright#773): Program's
+        # readings, the buses', monitor's and guest's peaks, `ducked_db` and `gate_open`. None
+        # until a push carries `@mix`, so an older engine stays None and the mixer polls.
+        "mix": None,
         "preflight": None,
         # The active profile's id, and the profiles the engine has ({id, name}).
         "profile": None,
@@ -167,6 +172,10 @@ GAP_LIMIT = 1000
 #: The data-channel counts the booth follows: live viewers, subscribers and followers per
 #: platform, as the engine's Twitch and YouTube clients set them.
 COUNT_KEYS = ("viewers.*", "subs.*", "followers.*")
+
+
+#: The key in `audio.meters` that carries the whole mix rather than one strip's peak.
+METERS_MIX_KEY = "@mix"
 
 
 class CallError(str):
@@ -532,6 +541,8 @@ class Engine(QObject):
             s["program"] = d.get("program")
             s["live"] = d.get("live")
             s["audio"] = d.get("audio")
+            # Another engine may be older: it has to show `@mix` again.
+            s["mix"] = None
             s["status"] = d.get("status")
             # The engine's own word on what's waiting, whatever this booth saw before.
             s["sign_in"] = {}
@@ -582,8 +593,19 @@ class Engine(QObject):
             if s["audio"] is not None:
                 s["audio"][event.removeprefix("audio.")] = d
                 self.changed.emit("audio")
+        elif event == "audio.bus":
+            # A `[[bus]]`'s level or mute changed, from this booth or another client.
+            for bus in (s["audio"] or {}).get("buses") or []:
+                if isinstance(bus, dict) and bus.get("id") == d.get("id"):
+                    bus.update(d)
+                    self.changed.emit("audio")
+                    break
         elif event == "audio.meters":
+            # `@mix` is a reserved id, never a strip: it's kept apart so nothing reads it as one.
+            mix = d.pop(METERS_MIX_KEY, None)
             s["meters"] = d
+            if isinstance(mix, dict):
+                s["mix"] = mix
             self.changed.emit("meters")
         elif event == "status":
             s["status"] = d
@@ -1403,8 +1425,9 @@ class Engine(QObject):
             self.changed.emit("audio")
 
     def refresh_audio(self, done: Callable[[], None] | None = None) -> None:
-        """Reads the mixer again (``audio.get``): the buses' meters and how far each strip is
-        ducked come only from there. ``done`` runs once it's answered or failed."""
+        """Reads the mixer again (``audio.get``). On an engine from before the ``@mix`` meter
+        push, the buses' meters and how far each strip is ducked come only from there. ``done``
+        runs once it's answered or failed."""
 
         def ok(audio: Any) -> None:
             self._take_audio(audio)

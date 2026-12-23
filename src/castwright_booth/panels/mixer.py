@@ -4,9 +4,12 @@ strip-by-bus routing grid.
 
 Strips are kept and updated in place, so a fader being dragged isn't pulled out from under the
 mouse; they're only rebuilt when the sources change. Fader moves are sent after a short pause
-(:data:`SEND_AFTER_MS`), not every pixel. The buses' meters and how far a strip is ducked come
-only from ``audio.get``, so the panel reads it again every :data:`POLL_MS` while it's on screen
-and there's something to show. Everything goes through the engine; the booth plays no audio.
+(:data:`SEND_AFTER_MS`), not every pixel. Every meter — strips, buses, headphones, the guest
+send, Program — plus how far a strip is ducked and whether its gate is open come from the
+``audio.meters`` push (its ``@mix`` key, castwright/castwright#773). An engine from before that
+push has the buses' meters and ducking only in ``audio.get``, so on one the panel reads it again
+every :data:`POLL_MS` while it's on screen and there's something to show. Everything goes
+through the engine; the booth plays no audio.
 
 The fader moves in dB, as on a hardware desk (booth#125): off at the bottom stop, then
 :data:`FADER_FLOOR_DB` up to :data:`FADER_KNEE_DB` in 1 dB steps and on up to
@@ -37,7 +40,16 @@ from PySide6.QtWidgets import (
 
 from .base import PanelWidget, color, muted_label, restyle
 from .format import db_to_pct, vol_db
-from .mixer_buses import GUEST, BusRow, DevicePicker, GuestHelp, RoutingGrid, heading
+from .mixer_buses import (
+    GUEST,
+    BusRow,
+    DevicePicker,
+    GuestHelp,
+    ProgramRow,
+    RoutingGrid,
+    heading,
+    num,
+)
 from .mixer_dialogs import DuckingDialog, FilterChainDialog, gate_of
 
 SEND_AFTER_MS = 60
@@ -51,7 +63,8 @@ FADER_MAX = KNEE + 2 * (FADER_TOP_DB - FADER_KNEE_DB)
 #: Where the meter's colours change, as fractions of its width: the Tauri desk's 70 % and 88 %.
 WARN_AT = 0.70
 HOT_AT = 0.88
-#: How often the panel reads the mixer again for the buses' meters and ducking, ms.
+#: How often the panel reads the mixer again for the buses' meters and ducking, ms: only on an
+#: engine whose meter push has no ``@mix``.
 POLL_MS = 500
 #: A strip's monitor modes, as the engine names them, and how its button reads.
 MONITOR_MODES: tuple[tuple[str, str, str], ...] = (
@@ -63,6 +76,13 @@ MONITOR_MODES: tuple[tuple[str, str, str], ...] = (
 VOICE_KINDS = frozenset({"pipewire-audio", "audio-input"})
 #: Ducked by less than this (dB) reads as not ducking.
 DUCKED_AT_DB = 0.5
+#: The meter push's key for the whole mix: a reserved id, never a strip.
+MIX_KEY = "@mix"
+
+
+def is_unknown_method(why: str) -> bool:
+    """An engine that hasn't got the method: it says "no method" (older ones "unknown")."""
+    return "no method" in why or "unknown method" in why
 
 
 def fader_to_volume(pos: int) -> float:
@@ -203,6 +223,12 @@ class Strip(QFrame):
         )
         self.ducked = QLabel()
         self.ducked.setObjectName("ducked")
+        #: Whether a gate is set up (from ``audio.get``), and how far it has the strip ducked.
+        self.has_gate = False
+        self.has_ducking = False
+        self.gate_state = QLabel()
+        self.gate_state.setObjectName("gate-state")
+        self.gate_state.setVisible(False)
         self.warning = QLabel()
         self.warning.setObjectName("filters-dropped")
         self.warning.setWordWrap(True)
@@ -214,7 +240,11 @@ class Strip(QFrame):
         grid.setVerticalSpacing(5)
         grid.addWidget(self.name, 0, 0)
         grid.addWidget(self.mute, 0, 1)
-        grid.addWidget(self.meter, 1, 0, 1, 2)
+        level = QHBoxLayout()
+        level.setSpacing(8)
+        level.addWidget(self.meter, 1)
+        level.addWidget(self.gate_state)
+        grid.addLayout(level, 1, 0, 1, 2)
         vol = QHBoxLayout()
         vol.setSpacing(10)
         vol.addWidget(self.fader, 1)
@@ -257,6 +287,7 @@ class Strip(QFrame):
         self.warning.setVisible(bool(dropped))
         restyle(self.filters, "danger" if dropped else ("accent" if on else None))
         gate = gate_of(s)
+        self.has_gate = gate is not None
         if gate is None:
             self.meter.set_marks([])
             self.meter.setToolTip("")
@@ -267,17 +298,42 @@ class Strip(QFrame):
             self.meter.setToolTip(
                 f"Noise gate: opens above {open_db:g} dB, closes below {close_db:g} dB (the marks)"
             )
+        # Until the meter push says, `audio.get`'s reading (an engine from before #773 has none).
+        self.show_gate(s.get("gate_open"))
         d = s.get("ducking") if isinstance(s.get("ducking"), dict) else None
+        self.has_ducking = d is not None
         self.duck_on.setVisible(d is not None)
         enabled = bool(d and d.get("enabled", True))
         self.duck_on.setChecked(enabled)
         self.duck_on.setText("Duck on" if enabled else "Duck off")
         self.duck_on.setAccessibleName(f"{name} ducking on")
         restyle(self.ducking, "accent" if d else None)
-        ducked = float(s.get("ducked_db") or 0)
-        now = d is not None and ducked >= DUCKED_AT_DB
+        self.show_ducked(num(s.get("ducked_db")))
+
+    def show_ducked(self, ducked: float | None) -> None:
+        """How far ducking has the strip down right now, in dB."""
+        ducked = ducked or 0.0
+        now = self.has_ducking and ducked >= DUCKED_AT_DB
         self.ducked.setText(f"Ducking now −{ducked:.1f} dB" if now else "")  # noqa: RUF001
         self.ducked.setVisible(now)
+
+    def show_gate(self, is_open: Any) -> None:
+        """Whether the gate lets sound through right now, beside its marks on the meter. Hidden
+        with no gate running, or on an engine that doesn't say."""
+        shown = self.has_gate and isinstance(is_open, bool)
+        self.gate_state.setVisible(shown)
+        if not shown:
+            return
+        text = "Gate open" if is_open else "Gate shut"
+        self.gate_state.setText(text)
+        self.gate_state.setAccessibleName(f"{self.name.text()} noise gate")
+        self.gate_state.setAccessibleDescription("open" if is_open else "shut")
+        self.gate_state.setToolTip(
+            "The noise gate is letting sound through"
+            if is_open
+            else "The noise gate has the strip shut: it's under the close level"
+        )
+        restyle(self.gate_state, "accent" if is_open else None)
 
     def _show_monitor(self, mode: str, name: str) -> None:
         self.mode = mode
@@ -342,6 +398,10 @@ class MixerPanel(PanelWidget):
         self.buses_col = self.column(self.buses_box, margins=0, spacing=0)
         self.buses_col.addWidget(heading("Buses"))
         self.bus_rows: dict[str, BusRow] = {}
+        #: The engine answered ``audio.bus.set`` with "no method": buses stay read-only.
+        self.bus_api_refused = False
+        self._bus_editable: bool | None = None
+        self.program_row = ProgramRow(Meter)
         self.guest_bus = BusRow(GUEST, self.set_guest, Meter)
         self.guest_help = GuestHelp()
 
@@ -359,6 +419,7 @@ class MixerPanel(PanelWidget):
         col = self.column(inner, margins=0)
         col.addWidget(self.list_host)
         col.addWidget(self.empty)
+        col.addWidget(self.program_row)
         col.addWidget(self.monitor_box)
         col.addWidget(self.buses_box)
         col.addWidget(self.guest_bus)
@@ -381,11 +442,16 @@ class MixerPanel(PanelWidget):
         if change == "meters":
             self.meters()
             return
-        if change == "all":
-            self._read_kinds()
-            self.load_devices()
         audio = self.state.get("audio") or {}
-        strips = [s for s in (audio.get("strips") or []) if s]
+        # `@mix` is reserved for the meter push; a strip by that name would be a bad engine.
+        strips = [s for s in (audio.get("strips") or []) if s and s.get("source") != MIX_KEY]
+        if change == "all":
+            # A new connection: maybe another engine, so ask about `audio.bus.set` again.
+            self.bus_api_refused = False
+            # Strips carry their `kind` on an engine with #773; an older one needs the config.
+            if not all("kind" in s for s in strips):
+                self._read_kinds()
+            self.load_devices()
         sources = [s.get("source") for s in strips]
         if list(self.strips) != sources:
             for w in self.strips.values():
@@ -405,6 +471,11 @@ class MixerPanel(PanelWidget):
         self.meters()
 
     def _render_buses(self, audio: dict[str, Any], strips: list[dict[str, Any]]) -> None:
+        program = audio.get("program") if isinstance(audio.get("program"), dict) else None
+        self.program_row.setVisible(program is not None and bool(strips))
+        if program is not None:
+            self.program_row.show_program(program)
+
         monitor = audio.get("monitor") if isinstance(audio.get("monitor"), dict) else None
         # An engine from before the headphones has no `monitor`: no section for it.
         self.monitor_box.setVisible(monitor is not None and bool(strips))
@@ -418,10 +489,16 @@ class MixerPanel(PanelWidget):
             for w in self.bus_rows.values():
                 w.deleteLater()
             self.bus_rows = {}
+            self._bus_editable = None
             for bus_id in ids:
-                row = BusRow(bus_id, None, Meter)
+                row = BusRow(
+                    bus_id,
+                    lambda bus_id=bus_id, **change: self.set_bus(bus_id, **change),
+                    Meter,
+                )
                 self.bus_rows[bus_id] = row
                 self.buses_col.addWidget(row)
+        self._show_bus_api()
         for b in buses:
             dev = b.get("device")
             self.bus_rows[b["id"]].show_bus(
@@ -458,7 +535,44 @@ class MixerPanel(PanelWidget):
     def meters(self) -> None:
         levels = self.state.get("meters") or {}
         for src, w in self.strips.items():
-            w.meter.set_pct(db_to_pct(levels.get(src)))
+            w.meter.set_pct(db_to_pct(num(levels.get(src))))
+        mix = self.mix()
+        if mix is None:
+            # An engine from before `@mix`: the rest comes from `audio.get` (see `_poll`).
+            return
+        self._show_bus_api()
+        ducked = mix.get("ducked_db") if isinstance(mix.get("ducked_db"), dict) else {}
+        gates = mix.get("gate_open") if isinstance(mix.get("gate_open"), dict) else {}
+        for src, w in self.strips.items():
+            w.show_ducked(num(ducked.get(src)))
+            w.show_gate(gates.get(src))
+        buses = mix.get("buses") if isinstance(mix.get("buses"), dict) else {}
+        for bus_id, row in self.bus_rows.items():
+            row.meter.set_pct(db_to_pct(num(buses.get(bus_id))))
+        self.monitor_bus.meter.set_pct(db_to_pct(num(mix.get("monitor"))))
+        self.guest_bus.meter.set_pct(db_to_pct(num(mix.get("guest"))))
+        if isinstance(mix.get("program"), dict):
+            self.program_row.show_program(mix["program"])
+
+    def mix(self) -> dict[str, Any] | None:
+        """The meter push's ``@mix``, or None on an engine that doesn't send it."""
+        mix = self.state.get("mix")
+        return mix if isinstance(mix, dict) else None
+
+    def bus_api(self) -> bool:
+        """Whether the engine has ``audio.bus.set``. It came with ``@mix`` and strip ``kind``
+        (castwright/castwright#773), so either says yes, unless the engine said no."""
+        if self.bus_api_refused:
+            return False
+        strips = (self.state.get("audio") or {}).get("strips") or []
+        return self.mix() is not None or any(s and "kind" in s for s in strips)
+
+    def _show_bus_api(self) -> None:
+        editable = self.bus_api()
+        if editable != self._bus_editable:
+            self._bus_editable = editable
+            for row in self.bus_rows.values():
+                row.set_editable(editable)
 
     def name_of(self, source: str) -> str:
         e = self.engine
@@ -473,6 +587,9 @@ class MixerPanel(PanelWidget):
     # ---- reading ----
 
     def _needs_poll(self) -> bool:
+        if self.mix() is not None:
+            # The meter push carries all of it.
+            return False
         audio = self.state.get("audio") or {}
         return bool(
             audio.get("buses")
@@ -539,11 +656,14 @@ class MixerPanel(PanelWidget):
         e.call("audio.filters", ok=got, err=lambda _why: None)
 
     def is_voice(self, source: str) -> bool:
-        """A mic or other captured input. Before the engine says, any strip with an input
-        state (except an idle app) counts, to be on the safe side."""
+        """A mic or other captured input, by the strip's ``kind`` (or, on an older engine, the
+        config's). Before either says, any strip with an input state (except an idle app)
+        counts, to be on the safe side."""
+        s = self.strip_state(source) or {}
+        if isinstance(s.get("kind"), str):
+            return s["kind"] in VOICE_KINDS
         if source in self.kinds:
             return self.kinds[source] in VOICE_KINDS
-        s = self.strip_state(source) or {}
         return "input" in s and s.get("input") != "idle"
 
     # ---- changes ----
@@ -582,6 +702,20 @@ class MixerPanel(PanelWidget):
 
     def set_monitor_device(self, device: str | None) -> None:
         self.set_monitor(device=device)
+
+    def set_bus(self, bus: str, **change: Any) -> None:
+        e = self.engine
+        if e is None:
+            return
+
+        def failed(why: str) -> None:
+            if is_unknown_method(why):
+                # An engine from before #773 after all: read-only, saying why.
+                self.bus_api_refused = True
+            # Back to the engine's level and mute.
+            self.render("audio")
+
+        e.call("audio.bus.set", {"bus": bus, **change}, err=failed)
 
     def set_guest(self, **change: Any) -> None:
         self._call("audio.guest.set", change)

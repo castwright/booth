@@ -497,3 +497,196 @@ def test_the_gate_shows_its_levels_on_the_meter(rig, mixer):
 def test_the_engine_keeps_monitor_and_guest_events(rig, mixer):
     rig.send({"event": "audio.program", "data": {"gain_db": 6}})
     assert rig.engine.state["audio"]["program"] == {"gain_db": 6}
+
+
+# ---- the engine audio API from castwright/castwright#773 ----
+
+
+def new_hello(**audio):
+    """A hello from an engine with #773: strips carry their `kind`."""
+    h = hello(**audio)
+    kinds = {"mic": "pipewire-audio", "music": "app-audio", "discord": "app-audio"}
+    for s in h["audio"]["strips"]:
+        s["kind"] = kinds[s["source"]]
+    return h
+
+
+def mix_push(rig, strips=None, **mix):
+    m = {"buses": {}, "ducked_db": {}, "gate_open": {}}
+    m.update(mix)
+    rig.send({"event": "audio.meters", "data": {**(strips or {}), "@mix": m}})
+
+
+def bus_event(rig, **bus):
+    b = {
+        "id": "stage",
+        "name": "Stage",
+        "device": "alsa_output.stage",
+        "volume": 0.5,
+        "mute": False,
+        "peak_db": None,
+    }
+    b.update(bus)
+    rig.send({"event": "audio.bus", "data": b})
+
+
+def test_a_bus_fader_and_mute_go_to_the_engine(rig):
+    mixer = rig.start(new_hello())
+    row = mixer.bus_rows["stage"]
+    assert row.fader.isEnabled() and row.mute.isEnabled()
+    assert row.fader.toolTip() == ""
+    for v in (60, 70):
+        row.fader.setValue(v)
+    rig.qtbot.waitUntil(lambda: bool(rig.calls("audio.bus.set")), timeout=1000)
+    assert [c["params"] for c in rig.calls("audio.bus.set")] == [{"bus": "stage", "volume": 0.7}]
+    # The engine's answer comes back to every client as `audio.bus`.
+    bus_event(rig, volume=0.7)
+    assert row.fader.value() == 70
+    row.mute.click()
+    assert rig.calls("audio.bus.set")[-1]["params"] == {"bus": "stage", "mute": True}
+    bus_event(rig, volume=0.7, mute=True)
+    assert row.mute.text() == "Muted"
+    assert rig.engine.state["audio"]["buses"][0]["mute"] is True
+
+
+def test_another_clients_bus_change_shows_without_an_echo(rig):
+    mixer = rig.start(new_hello())
+    row = mixer.bus_rows["stage"]
+    bus_event(rig, volume=0.25, mute=True)
+    assert row.fader.value() == 25
+    assert row.mute.text() == "Muted"
+    assert rig.calls("audio.bus.set") == []
+    # While the fader's held, someone else's change doesn't pull it from under the mouse.
+    row.fader.setSliderDown(True)
+    row.fader.setValue(90)
+    bus_event(rig, volume=0.4)
+    assert row.fader.value() == 90
+    row.fader.setSliderDown(False)
+    rig.qtbot.waitUntil(lambda: bool(rig.calls("audio.bus.set")), timeout=1000)
+    assert [c["params"] for c in rig.calls("audio.bus.set")] == [{"bus": "stage", "volume": 0.9}]
+    # Its own answer lands without sending again.
+    bus_event(rig, volume=0.9)
+    rig.qtbot.wait(150)
+    assert row.fader.value() == 90
+    assert len(rig.calls("audio.bus.set")) == 1
+
+
+def test_the_meter_push_draws_every_meter_and_mix_is_never_a_strip(rig):
+    h = new_hello()
+    h["audio"]["program"] = {"gain_db": 0, "short_term_lufs": None, "true_peak_db": None}
+    h["audio"]["strips"][1]["ducking"] = {"triggers": ["mic"], "enabled": True}
+    mixer = rig.start(h)
+    mix_push(
+        rig,
+        {"mic": -12.0, "music": -30.0, "discord": None},
+        program={
+            "momentary_lufs": -15.1,
+            "short_term_lufs": -14.6,
+            "true_peak_db": -2.3,
+            "auto_gain_db": 1.5,
+            "limiter_db": -0.4,
+        },
+        buses={"stage": -30.0},
+        monitor=-15.0,
+        guest=None,
+        ducked_db={"mic": 0.0, "music": 11.8},
+    )
+    assert "@mix" not in mixer.strips
+    assert "@mix" not in rig.engine.state["meters"]
+    assert set(mixer.strips) == {"mic", "music", "discord"}
+    assert mixer.strips["mic"].meter.pct == db_to_pct(-12.0)
+    assert mixer.bus_rows["stage"].meter.pct == 50
+    assert mixer.monitor_bus.meter.pct == db_to_pct(-15.0)
+    assert mixer.guest_bus.meter.pct == 0
+    assert mixer.strips["music"].ducked.text() == "Ducking now −11.8 dB"  # noqa: RUF001
+    assert mixer.program_row.isVisibleTo(mixer)
+    assert mixer.program_row.meter.pct == db_to_pct(-2.3)
+    assert mixer.program_row.readout.text() == (
+        "−14.6 LUFS · peak −2.3 dBTP · limiter −0.4 dB"  # noqa: RUF001
+    )
+    # An `audio.get` answer's stale peaks don't win over the push.
+    rig.strip_event(strip("music", kind="app-audio", ducking={"triggers": ["mic"]}, ducked_db=0))
+    assert mixer.strips["music"].ducked.text() == "Ducking now −11.8 dB"  # noqa: RUF001
+    assert mixer.bus_rows["stage"].meter.pct == 50
+
+
+def test_with_the_meter_push_the_panel_stops_polling(rig):
+    mixer = rig.start(new_hello())
+    mix_push(rig)
+    mixer._poll()
+    rig.qtbot.wait(mixer_mod.POLL_MS + 200)
+    assert rig.calls("audio.get") == []
+
+
+def test_the_gate_says_whether_its_open(rig):
+    h = new_hello()
+    h["audio"]["strips"][0]["filters"] = [GATE]
+    h["audio"]["strips"][0]["gate_open"] = False
+    mixer = rig.start(h)
+    w = mixer.strips["mic"]
+    # From `audio.get` until the push says. (A new strip shows on the next event loop turn.)
+    rig.qtbot.waitUntil(lambda: w.gate_state.isVisibleTo(mixer), timeout=1000)
+    assert w.gate_state.text() == "Gate shut"
+    assert w.meter.marks == [db_to_pct(-45), db_to_pct(-30)]
+    mix_push(rig, {"mic": -20.0}, gate_open={"mic": True})
+    assert w.gate_state.text() == "Gate open"
+    assert w.gate_state.property("cwRole") == "accent"
+    assert w.gate_state.accessibleDescription() == "open"
+    mix_push(rig, {"mic": -60.0}, gate_open={"mic": False})
+    assert w.gate_state.text() == "Gate shut"
+    assert w.gate_state.property("cwRole") is None
+    # No gate running (dropped, or none set): nothing to say.
+    mix_push(rig, {"mic": -60.0})
+    assert not w.gate_state.isVisibleTo(mixer)
+    # A strip with no gate never shows it.
+    assert not mixer.strips["music"].gate_state.isVisibleTo(mixer)
+
+
+def test_strip_kind_says_which_strips_are_voices(rig):
+    h = new_hello()
+    h["audio"]["strips"][2]["kind"] = "pipewire-audio"
+    mixer = rig.start(h)
+    # No need to read the config for it.
+    assert rig.calls("edit.config") == []
+    assert mixer.is_voice("mic")
+    assert mixer.is_voice("discord")
+    assert not mixer.is_voice("music")
+
+
+def test_an_older_engine_keeps_buses_read_only_and_polls(rig, mixer):
+    # No `kind` on strips, no `@mix` in the push: an engine from before #773.
+    rig.send({"event": "audio.meters", "data": {"mic": -20.0}})
+    row = mixer.bus_rows["stage"]
+    assert not row.fader.isEnabled() and not row.mute.isEnabled()
+    assert "update the engine" in row.fader.toolTip()
+    assert mixer.strips["mic"].meter.pct == db_to_pct(-20.0)
+    assert not mixer.strips["mic"].gate_state.isVisibleTo(mixer)
+    assert rig.calls("edit.config")
+    rig.qtbot.waitUntil(lambda: bool(rig.calls("audio.get")), timeout=2000)
+
+
+def test_the_first_mix_push_makes_the_buses_editable(rig, mixer):
+    row = mixer.bus_rows["stage"]
+    assert not row.fader.isEnabled()
+    mix_push(rig, {"mic": -20.0})
+    assert row.fader.isEnabled() and row.mute.isEnabled()
+
+
+def test_an_engine_without_bus_set_goes_back_to_read_only(rig):
+    mixer = rig.start(new_hello())
+    row = mixer.bus_rows["stage"]
+    row.mute.click()
+    call = rig.calls("audio.bus.set")[-1]
+    rig.send({"id": call["id"], "error": {"code": 404, "message": "no method `audio.bus.set`"}})
+    assert not row.fader.isEnabled() and not row.mute.isEnabled()
+    assert "update the engine" in row.mute.toolTip()
+    assert row.mute.text() == "Mute"
+    # A new connection asks again. An unknown bus is a 404 too, but not a missing method:
+    # the faders stay.
+    rig.send({"event": "hello", "data": new_hello()})
+    row = mixer.bus_rows["stage"]
+    assert row.fader.isEnabled()
+    row.mute.click()
+    call = rig.calls("audio.bus.set")[-1]
+    rig.send({"id": call["id"], "error": {"code": 404, "message": "no bus `stage`"}})
+    assert row.fader.isEnabled()
