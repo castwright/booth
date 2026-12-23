@@ -71,6 +71,7 @@ PLAIN: dict[str, str] = {
     "actions:invoke": "Run other plugins' actions",
     "points:read": "See viewers' points balances",
     "points:spend": "Spend viewers' points",
+    "points:award": "Give viewers points, up to a cap per award and per hour",
     "sources:provide": "Offer browser sources for scenes",
     "docks:provide": "Offer docks for the booth",
     "scenes:switch": "Switch scenes and the stream type",
