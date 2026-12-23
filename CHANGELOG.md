@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.1.13](https://github.com/castwright/booth/compare/v0.1.12...v0.1.13) (2026-12-23)
+
+
+### Features
+
+* **plugins:** say chat:feed:youtube in plain words in the grant dialog and token scopes ([e965d43](https://github.com/castwright/booth/commit/e965d4380524984e2803fd35941a0b014eab8702))
+
+
+### Bug Fixes
+
+* **booth:** a batch of small fixes — go-live button, menu mnemonic, hit list clicks, Go live anyway, dB fader, chat feed scope ([3c3aeaf](https://github.com/castwright/booth/commit/3c3aeaf777de4f8c5abc97d6af0dfa2e948b647c))
+* **hitlist:** tick a row only from its tick box, so a click just selects it ([6fe344d](https://github.com/castwright/booth/commit/6fe344d7751b8c927ec624a5588275c2094e1aea))
+* **mixer:** move the fader in dB, so background levels get room instead of the first click ([e380a64](https://github.com/castwright/booth/commit/e380a643b603236f7ad5ab98e931df40c51c6fdf))
+* **topbar:** offer Go live anyway only when forcing gets past every fatal problem ([56cf4c6](https://github.com/castwright/booth/commit/56cf4c60b79cb687fad7b0b048b70713d2bc8ea0))
+* **topbar:** say Connecting… on the go-live button until the engine's hello, not no outputs ([4f8d906](https://github.com/castwright/booth/commit/4f8d9069817bfaddf48ce6207dcd5eff30a7b368))
+* **window:** give API tokens… its own mnemonic, K, so Alt+B, T opens Theme… ([2818b5b](https://github.com/castwright/booth/commit/2818b5be91c5939ecf178ae4519bc2cf2a630d87))
+
 ## [0.1.12](https://github.com/castwright/booth/compare/v0.1.11...v0.1.12) (2026-12-21)
 
 
