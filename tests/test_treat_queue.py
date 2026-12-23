@@ -189,3 +189,44 @@ def test_the_food_run_asks_the_engine_again_when_it_comes(q, rig, qtbot):
     show(rig, food_run_ms=NOW + 60_000)
     q.run_off.click()
     assert sent(rig, "food-run")[-1] == {"at_ms": None}
+
+
+def shows(view, w):
+    """Whether all of ``w`` shows once the list is scrolled to it."""
+    # New rows lay out on one pass and stretch the scroll area on the next.
+    QApplication.processEvents()
+    QApplication.processEvents()
+    # Not ensureWidgetVisible: for a text box that stops at the cursor, not the whole box.
+    middle = w.mapTo(view.scroll.widget(), w.rect().center()).y()
+    view.scroll.verticalScrollBar().setValue(middle - view.scroll.viewport().height() // 2)
+    QApplication.processEvents()
+    return w.height() > 0 and w.visibleRegion().boundingRect() == w.rect()
+
+
+def test_everything_can_be_reached_in_the_default_dock(panel, q, rig):
+    # The size the dock has when the booth first opens on the bench.
+    panel.resize(470, 200)
+    q.add.click()
+    QApplication.processEvents()
+    f = q.form
+    for w in (f.who, f.message, f.app, f.restaurant, f.name, f.price, f.done):
+        assert shows(q, w), w.accessibleName() or w.objectName()
+    f.close_form()
+    treats = [treat(i, restaurant=f"Place {i}") for i in range(1, 6)]
+    show(rig, treats, [pool(i, restaurant=f"Place {i}") for i in range(1, 6)])
+    QApplication.processEvents()
+    for name in ("stuck-1", "remove-5", "amount-4", "ordered-4"):
+        assert shows(q, q.buttons[name]), name
+
+
+def test_a_change_leaves_the_list_where_it_was(panel, q, rig):
+    panel.resize(470, 200)
+    treats = [treat(i, restaurant=f"Place {i}") for i in range(1, 6)]
+    show(rig, treats, [pool(i, restaurant=f"Place {i}") for i in range(1, 6)])
+    QApplication.processEvents()
+    assert shows(q, q.buttons["stuck-4"])
+    at = q.scroll.verticalScrollBar().value()
+    assert at > 0
+    show(rig, treats, [pool(i, restaurant=f"Place {i}") for i in range(1, 6)], now_ms=NOW + 1)
+    QApplication.processEvents()
+    assert q.scroll.verticalScrollBar().value() == at

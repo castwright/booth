@@ -204,6 +204,7 @@ class TreatForm(QWidget):
         self.done.setEnabled(True)
         self.error.hide()
         self.show()
+        self.view.scroll.verticalScrollBar().setValue(0)
         (self.name if treat else self.who).setFocus()
 
     def close_form(self) -> None:
@@ -298,19 +299,21 @@ class TreatQueueView(QWidget):
         self.error.hide()
         self.form = TreatForm(self)
 
+        # The booth's default dock is short: everything but the top row scrolls, the form too.
         inner = QWidget()
         col = panel.column(inner, margins=0)
+        col.addWidget(self.run_label)
+        col.addWidget(self.form)
+        col.addWidget(self.heading)
         self.body = QVBoxLayout()
         self.body.setSpacing(8)
         col.addLayout(self.body)
         col.addStretch(1)
         outer = panel.column(self, margins=6)
         outer.addLayout(top)
-        outer.addWidget(self.run_label)
         outer.addWidget(self.error)
-        outer.addWidget(self.form)
-        outer.addWidget(self.heading)
-        outer.addWidget(panel.scrolled(inner), 1)
+        self.scroll = panel.scrolled(inner)
+        outer.addWidget(self.scroll, 1)
 
     # ---- state ----
 

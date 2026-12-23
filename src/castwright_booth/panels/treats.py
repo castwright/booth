@@ -366,6 +366,8 @@ class TreatsPanel(PanelWidget):
         self.queue = TreatQueueView(self)
         self.tabs = QTabWidget()
         self.tabs.setObjectName("treats-tabs")
+        # No raised pane: the tabs sit on the panel's own background, like every other panel.
+        self.tabs.setDocumentMode(True)
         self.tabs.addTab(self.queue, "Queue")
         self.tabs.addTab(menu, "Menu")
         self.column(self).addWidget(self.tabs)
