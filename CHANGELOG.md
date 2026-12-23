@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.19](https://github.com/castwright/booth/compare/v0.1.18...v0.1.19) (2026-12-23)
+
+
+### Features
+
+* **tokens:** offer points:award ([84cf8b6](https://github.com/castwright/booth/commit/84cf8b6169809c44830adaa2bc41ef034dfde545))
+* **tokens:** offer points:award ([f936c06](https://github.com/castwright/booth/commit/f936c06fe848180f4e9129906cee67f36adde9b5))
+
 ## [0.1.18](https://github.com/castwright/booth/compare/v0.1.17...v0.1.18) (2026-12-23)
 
 
