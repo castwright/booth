@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.21](https://github.com/castwright/booth/compare/v0.1.20...v0.1.21) (2026-12-23)
+
+
+### Features
+
+* **top-bar:** time the recording clock from the engine ([d5de895](https://github.com/castwright/booth/commit/d5de8954850bdf0df57b2f65aff6535a9bced1ab))
+* **top-bar:** time the recording clock from the engine ([2eb01d4](https://github.com/castwright/booth/commit/2eb01d4df9c9d2811c287258690f1da2a5bf05e2))
+
 ## [0.1.20](https://github.com/castwright/booth/compare/v0.1.19...v0.1.20) (2026-12-23)
 
 
