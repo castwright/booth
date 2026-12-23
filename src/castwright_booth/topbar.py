@@ -252,7 +252,10 @@ class TopBar(QWidget):
         self.hold.style().unpolish(self.hold)
         self.hold.style().polish(self.hold)
         if not self.busy:
-            if not live:
+            if not live and e and not e.heard:
+                # Not heard yet: the engine's `hello` says whether it has outputs.
+                self.hold.setText("Connecting…")
+            elif not live:
                 self.hold.setText("No outputs to go live on")
             elif on:
                 since = live.get("since_unix") or time.time()

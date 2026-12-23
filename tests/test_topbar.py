@@ -170,6 +170,28 @@ def test_the_profile_switcher(rig):
     assert bar.profile.currentText() == "Alt"
 
 
+def test_connecting_until_the_engine_says_it_has_no_outputs(qtbot, owner):
+    # Before the first `hello` the booth hasn't heard, so it doesn't claim "no outputs"
+    # (booth#129); a `hello` with no live state is the engine saying so.
+    sockets: list[FakeSocket] = []
+
+    def factory(parent):
+        sockets.append(FakeSocket(parent))
+        return sockets[-1]
+
+    e = Engine(Connection("http://127.0.0.1:4499", "t"), socket_factory=factory, parent=owner)
+    bar = TopBar()
+    qtbot.addWidget(bar)
+    bar.set_engine(e)
+    e.start()
+    sockets[-1].connected.emit()
+    assert bar.hold.text() == "Connecting…"
+    assert not bar.hold.isEnabled()
+    sockets[-1].textMessageReceived.emit(json.dumps({"event": "hello", "data": {"live": None}}))
+    assert bar.hold.text() == "No outputs to go live on"
+    assert not bar.hold.isEnabled()
+
+
 def test_down_disables_the_hold(rig):
     bar, _e, _send, _calls, _reply, sockets = rig
     assert bar.hold.isEnabled()
