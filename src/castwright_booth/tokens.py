@@ -70,6 +70,7 @@ SCOPES: tuple[tuple[str, str], ...] = (
     ("actions:invoke", "Call other plugins' actions"),
     ("points:read", "Read viewers' points balances"),
     ("points:spend", "Spend from a viewer's points"),
+    ("points:award", "Give viewers points (capped)"),
     ("sources:provide", "Offer browser sources"),
     ("docks:provide", "Offer booth docks"),
     ("scenes:switch", "Put scenes on program and pick the stream type"),
