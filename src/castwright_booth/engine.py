@@ -552,6 +552,11 @@ class Engine(QObject):
                 if strip.get("source") == d.get("source"):
                     strip.update(d)
             self.changed.emit("audio")
+        elif event in ("audio.monitor", "audio.guest", "audio.program"):
+            # The headphones, the guest send or Program's master section changed.
+            if s["audio"] is not None:
+                s["audio"][event.removeprefix("audio.")] = d
+                self.changed.emit("audio")
         elif event == "audio.meters":
             s["meters"] = d
             self.changed.emit("meters")
@@ -1224,6 +1229,17 @@ class Engine(QObject):
         if isinstance(audio, dict) and isinstance(audio.get("strips"), list):
             self.state["audio"] = audio
             self.changed.emit("audio")
+
+    def refresh_audio(self, done: Callable[[], None] | None = None) -> None:
+        """Reads the mixer again (``audio.get``): the buses' meters and how far each strip is
+        ducked come only from there. ``done`` runs once it's answered or failed."""
+
+        def ok(audio: Any) -> None:
+            self._take_audio(audio)
+            if done:
+                done()
+
+        self.call("audio.get", ok=ok, err=lambda _why: done() if done else None)
 
     def _take_profiles(self, p: Any) -> None:
         if not isinstance(p, dict):
