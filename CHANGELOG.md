@@ -19,6 +19,8 @@
 
 ### Features
 
+* **mixer:** monitor modes, headphones, buses, guest send, routing, ducking and filter chains ([2501442](https://github.com/castwright/booth/commit/25014425d7c4a1e995d2eaa0e3b0739b0aa09ed8), [#143](https://github.com/castwright/booth/pull/143))
+* **treats:** a queue tab with pooled orders and the food run ([c345f53](https://github.com/castwright/booth/commit/c345f5345028042a950458d776647673dccfc243), [#141](https://github.com/castwright/booth/pull/141))
 * **plugins:** say chat:feed:youtube in plain words in the grant dialog and token scopes ([e965d43](https://github.com/castwright/booth/commit/e965d4380524984e2803fd35941a0b014eab8702))
 
 
