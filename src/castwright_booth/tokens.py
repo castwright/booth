@@ -71,6 +71,7 @@ SCOPES: tuple[tuple[str, str], ...] = (
     ("scenes:edit", "Read and change scenes in the editor"),
     (LIVE_SCOPE, "Go live and end the stream"),
     ("record:control", "Start and stop recording"),
+    ("markers:write", "Drop stream markers"),
     ("stream-info:write", "Change the stream's title and info"),
     ("audio:write", "Change the mixer"),
     ("themes:write", "Install and switch themes"),

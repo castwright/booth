@@ -116,6 +116,15 @@ def empty_state() -> dict[str, Any]:
         # one; `recent`, ended ones newest first; `limits`; `available`), from `hello` and
         # every `poll` event. None for an engine without polls.
         "polls": None,
+        # "Will it live?" predictions (castwright/castwright#686): `predictions.get`'s payload
+        # (`prediction`, the one going or None; `recent`, settled ones newest first; `limits`;
+        # `available`), fetched on `hello` and kept up to date from every `prediction` event.
+        # None for an engine without them; `predictions_why` then holds what it said.
+        "predictions": None,
+        "predictions_why": None,
+        # The last stream marker this booth heard of (castwright/castwright#687), from a
+        # `markers.add` reply or a `marker` event: {id, offset_ms, note?, twitch?, …}.
+        "marker": None,
     }
 
 
@@ -146,6 +155,8 @@ PLUGIN_UP = ("running", "degraded")
 
 #: Ended polls the booth keeps for re-running (the engine keeps as many).
 POLLS_RECENT = 5
+#: Settled predictions the booth keeps (the engine keeps as many).
+PREDICTIONS_RECENT = 5
 
 #: The most events a reconnect asks for to fill its gap (the engine's own cap).
 GAP_LIMIT = 1000
@@ -181,7 +192,8 @@ class Engine(QObject):
     ``layout``, ``edited``, ``themes``, ``stream`` (stream events, their ticks or a removal),
     ``totals`` (the stream's totals and leaderboards), ``counts`` (viewers, subscribers and
     followers), ``alerts`` (the alert queue), ``goals`` (the goals and their progress),
-    ``polls`` (the poll and its counts), ``active_theme`` (the theme overlays wear on stream),
+    ``polls`` (the poll and its counts), ``predictions`` (the prediction and its totals),
+    ``marker`` (the last stream marker), ``active_theme`` (the theme overlays wear on stream),
     ``tokens`` (the extra API
     tokens), ``chat`` (the chat stream came or went; its lines come on :attr:`chat`),
     ``providers`` (who provides what) or ``plugins`` (the plugins and their states).
@@ -524,6 +536,10 @@ class Engine(QObject):
             self._take_alerts(se.get("alerts") if isinstance(se, dict) else None, emit=False)
             self._take_goals(d.get("goals"), emit=False)
             self._take_polls(d.get("polls"), emit=False)
+            # Predictions aren't in `hello`: ask, and older engines say no.
+            s["predictions"] = None
+            s["predictions_why"] = None
+            self.fetch_predictions()
             self.state["credits"] = None
             self._take_credits(se, emit=False)
             # This connection hears about the counts from now on; the reply has them as now.
@@ -620,6 +636,10 @@ class Engine(QObject):
             self._take_goals(d)
         elif event == "poll":
             self._take_poll(d.get("poll"))
+        elif event == "prediction":
+            self._take_prediction(d.get("prediction"))
+        elif event == "marker":
+            self._take_marker(d.get("marker"))
         elif event == "stream.totals":
             if self._take_totals(d):
                 # Whatever of the new stream came before this, in case it came first.
@@ -891,6 +911,120 @@ class Engine(QObject):
                 ok(r)
 
         self.call("polls.end", {}, ok=done, err=err)
+
+    # ---- predictions (castwright/castwright#686) ----
+
+    def fetch_predictions(self) -> None:
+        """``predictions.get``. An engine without them, or without viewer points set up,
+        answers with an error: ``predictions`` stays None and ``predictions_why`` says why."""
+
+        def failed(why: str) -> None:
+            self.state["predictions"] = None
+            self.state["predictions_why"] = str(why)
+            self.changed.emit("predictions")
+
+        self.call("predictions.get", ok=self._take_predictions, err=failed)
+
+    def _take_predictions(self, d: Any) -> None:
+        """``predictions.get``'s payload, whole."""
+        if isinstance(d, dict) and "limits" in d:
+            p = d.get("prediction")
+            self.state["predictions"] = {
+                "prediction": p if isinstance(p, dict) and "id" in p else None,
+                "recent": [r for r in d.get("recent") or [] if isinstance(r, dict) and "id" in r],
+                "limits": d["limits"] if isinstance(d["limits"], dict) else {},
+                "available": d.get("available", True) is not False,
+            }
+            self.state["predictions_why"] = None
+        else:
+            self.state["predictions"] = None
+        self.changed.emit("predictions")
+
+    def _take_prediction(self, p: Any) -> None:
+        """The prediction from a ``prediction`` event or a ``predictions.*`` reply. A settled
+        one (resolved or cancelled) stops being the one going and joins ``recent``, as the
+        engine does."""
+        ps = self.state["predictions"]
+        if ps is None or not isinstance(p, dict) or "id" not in p:
+            return
+        if p.get("state") in ("resolved", "cancelled"):
+            ps["prediction"] = None
+            recent = [r for r in ps["recent"] if r.get("id") != p["id"]]
+            ps["recent"] = [p, *recent][:PREDICTIONS_RECENT]
+        else:
+            ps["prediction"] = p
+        self.changed.emit("predictions")
+
+    def _prediction_call(
+        self, method: str, params: dict[str, Any], ok: Ok | None, err: Err | None
+    ) -> None:
+        def done(r: Any) -> None:
+            if isinstance(r, dict):
+                self._take_prediction(r.get("prediction"))
+            if ok:
+                ok(r)
+
+        self.call(method, params, ok=done, err=err)
+
+    def open_prediction(
+        self, question: str | None = None, ok: Ok | None = None, err: Err | None = None
+    ) -> None:
+        """``predictions.open {question?}``: on the job on the bench now, if any. Without a
+        question, the engine asks its configured one (``[bench.prediction] question``). 409
+        while one is going or with points off."""
+        params = {"question": question} if question else {}
+        self._prediction_call("predictions.open", params, ok, err)
+
+    def close_prediction(self, ok: Ok | None = None, err: Err | None = None) -> None:
+        """``predictions.close``: no more bets."""
+        self._prediction_call("predictions.close", {}, ok, err)
+
+    def resolve_prediction(
+        self, outcome: str, ok: Ok | None = None, err: Err | None = None
+    ) -> None:
+        """``predictions.resolve {outcome}``: ``yes`` or ``no``; pays out."""
+        self._prediction_call("predictions.resolve", {"outcome": outcome}, ok, err)
+
+    def cancel_prediction(self, ok: Ok | None = None, err: Err | None = None) -> None:
+        """``predictions.cancel``: refunds every stake."""
+        self._prediction_call("predictions.cancel", {}, ok, err)
+
+    # ---- stream markers (castwright/castwright#687) ----
+
+    def _take_marker(self, m: Any) -> None:
+        if isinstance(m, dict) and "id" in m:
+            self.state["marker"] = m
+            self.changed.emit("marker")
+
+    def add_marker(
+        self, note: str | None = None, ok: Ok | None = None, err: Err | None = None
+    ) -> None:
+        """``markers.add {note?}``: marks this moment of the stream, and asks Twitch for its
+        own marker. It answers once Twitch has; 409 off air, 400 for a note over 140
+        characters."""
+
+        def done(r: Any) -> None:
+            if isinstance(r, dict):
+                self._take_marker(r.get("marker"))
+            if ok:
+                ok(r)
+
+        self.call("markers.add", {"note": note} if note else {}, ok=done, err=err)
+
+    # ---- YouTube's waiting screen (castwright/castwright#512) ----
+
+    def retry_youtube(self, ok: Ok | None = None, err: Err | None = None) -> None:
+        """``live.youtube-retry``: tries again now to put each YouTube broadcast on air. The
+        reply says what it did per destination (``{"youtube": [{output, result}]}``), or
+        ``{"restarted": true}`` when it started over from finding the broadcasts. Then asks
+        for ``/live`` again, so the rows move without waiting for the next poll."""
+
+        def done(r: Any) -> None:
+            self.refresh_live()
+            if ok:
+                ok(r)
+
+        self.call("live.youtube-retry", {}, ok=done, err=err)
 
     # ---- goals (castwright/castwright#224) ----
 
