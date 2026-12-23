@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.15](https://github.com/castwright/booth/compare/v0.1.14...v0.1.15) (2026-12-23)
+
+
+### Bug Fixes
+
+* **treats:** make the Add treat form usable in the default small dock ([#93](https://github.com/castwright/booth/issues/93)) ([c0a5418](https://github.com/castwright/booth/commit/c0a54180a94ba465a1ecc47ab352e9054ae69514))
+
 ## [0.1.14](https://github.com/castwright/booth/compare/v0.1.13...v0.1.14) (2026-12-23)
 
 
