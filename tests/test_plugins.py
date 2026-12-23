@@ -129,6 +129,9 @@ def test_plain_words():
     assert pm.plain("events:publish:twitch") == "Publish Twitch events"
     assert pm.plain("scenes:switch") == "Switch scenes and the stream type"
     assert pm.plain("made:up") == "made:up"
+    # Read-only: said plainly, and never marked as changing the stream (booth#117).
+    assert pm.plain("chat:feed:youtube") == "Hear YouTube chat from Castwright while live"
+    assert "chat:feed:youtube" not in pm.HEAVY
 
 
 def test_enable_shows_the_permissions_in_plain_words_then_grants(manager, fake):

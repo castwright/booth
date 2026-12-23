@@ -3,10 +3,16 @@
 Strips are kept and updated in place, so a fader being dragged isn't pulled out from under the
 mouse; they're only rebuilt when the sources change. Fader moves are sent after a short pause
 (:data:`SEND_AFTER_MS`), not every pixel. Mirrors the Tauri desk's ``MixerPanel``.
+
+The fader moves in dB, as on a hardware desk (booth#125): off at the bottom stop, then
+:data:`FADER_FLOOR_DB` up to :data:`FADER_KNEE_DB` in 1 dB steps and on up to
+:data:`FADER_TOP_DB` in 0.5 dB steps. The engine's volume stays linear (0 to 2): the strip
+converts both ways.
 """
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from PySide6.QtCore import QRectF, Qt, QTimer
@@ -26,11 +32,36 @@ from .base import PanelWidget, color, muted_label, restyle
 from .format import db_to_pct, vol_db
 
 SEND_AFTER_MS = 60
-#: The fader's steps: 0 to 2 in hundredths, as the Tauri desk's range input.
-FADER_MAX = 200
+#: The fader's range in dB, and where its steps go from 1 dB to 0.5 dB. Position 0 is off.
+FADER_FLOOR_DB = -60
+FADER_KNEE_DB = -20
+FADER_TOP_DB = 6
+#: The fader's positions: 0 (off), the 1 dB steps to the knee, then the 0.5 dB steps.
+KNEE = 1 + (FADER_KNEE_DB - FADER_FLOOR_DB)
+FADER_MAX = KNEE + 2 * (FADER_TOP_DB - FADER_KNEE_DB)
 #: Where the meter's colours change, as fractions of its width: the Tauri desk's 70 % and 88 %.
 WARN_AT = 0.70
 HOT_AT = 0.88
+
+
+def fader_to_volume(pos: int) -> float:
+    """A fader position as the engine's linear volume."""
+    if pos <= 0:
+        return 0.0
+    db = FADER_FLOOR_DB + (pos - 1) if pos <= KNEE else FADER_KNEE_DB + (pos - KNEE) / 2
+    # Four significant figures: a short number on the wire that still keeps each step apart.
+    return float(f"{min(2.0, 10 ** (db / 20)):.4g}")
+
+
+def volume_to_fader(v: float) -> int:
+    """The engine's linear volume as the nearest fader position. Anything quieter than the
+    floor but not off sits on the floor's step, not on off."""
+    if v <= 0:
+        return 0
+    db = 20 * math.log10(v)
+    if db <= FADER_KNEE_DB:
+        return max(1, round(db - FADER_FLOOR_DB) + 1)
+    return min(FADER_MAX, KNEE + round((db - FADER_KNEE_DB) * 2))
 
 
 class Meter(QWidget):
@@ -127,12 +158,12 @@ class Strip(QFrame):
         if not self.fader.isSliderDown() and not self._send.isActive():
             v = float(s.get("volume") or 0)
             self.fader.blockSignals(True)
-            self.fader.setValue(round(v * 100))
+            self.fader.setValue(volume_to_fader(v))
             self.fader.blockSignals(False)
             self.db.setText(vol_db(v))
 
     def volume(self) -> float:
-        return self.fader.value() / 100
+        return fader_to_volume(self.fader.value())
 
     def _moved(self, _value: int) -> None:
         self.db.setText(vol_db(self.volume()))

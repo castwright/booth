@@ -2,8 +2,8 @@
 
 Going live and ending both take a hold, so a stray click can't do either. When the engine
 refuses to go live, its preflight problems are listed under the bar in its own plain words,
-with a "Go live anyway" for the ones it lets you override. Mirrors the Tauri desk's
-``main.ts``.
+with a "Go live anyway" when going live anyway would get past them: an offline source, but not
+a missing stream key or an unreachable destination. Mirrors the Tauri desk's ``main.ts``.
 """
 
 from __future__ import annotations
@@ -28,6 +28,16 @@ from .engine import OPEN, UNAUTHORIZED, Engine
 HOLD_MS = 1200
 PREFLIGHT_EVERY_MS = 30_000
 REFUSED = "Not going live"
+#: Preflight areas whose fatal problems going live anyway gets past: the stream goes out, with
+#: a hole where the source is until it's back (booth#126). A missing key, an unreachable
+#: destination or a full disk would only fail or go out broken, so they get no "anyway".
+FORCEABLE = frozenset({"source"})
+
+
+def forceable(problems: list[dict[str, Any]]) -> bool:
+    """Whether there are fatal problems and going live anyway gets past every one."""
+    fatal = [p for p in problems if p.get("severity") == "fatal"]
+    return bool(fatal) and all(p.get("area") in FORCEABLE for p in fatal)
 
 
 def clock(secs: float) -> str:
@@ -117,6 +127,8 @@ class TopBar(QWidget):
         self.error.setWordWrap(True)
         self.error.hide()
 
+        # Whether the last go-live was a preflight refusal: "Go live anyway" may show then.
+        self.refused = False
         self.anyway = QPushButton("Go live anyway")
         self.anyway.setObjectName("anyway")
         self.anyway.hide()
@@ -164,6 +176,7 @@ class TopBar(QWidget):
     def set_engine(self, engine: Engine | None) -> None:
         self.engine = engine
         self.busy = False
+        self.refused = False
         self.error.hide()
         self.anyway.hide()
         if engine is not None:
@@ -252,7 +265,10 @@ class TopBar(QWidget):
         self.hold.style().unpolish(self.hold)
         self.hold.style().polish(self.hold)
         if not self.busy:
-            if not live:
+            if not live and e and not e.heard:
+                # Not heard yet: the engine's `hello` says whether it has outputs.
+                self.hold.setText("Connecting…")
+            elif not live:
                 self.hold.setText("No outputs to go live on")
             elif on:
                 since = live.get("since_unix") or time.time()
@@ -283,6 +299,7 @@ class TopBar(QWidget):
             row.setStyleSheet(f"color: {'#f85149' if fatal else '#d29922'};")
             self.problems_layout.addWidget(row)
         self.problems.setVisible(bool(problems))
+        self.anyway.setVisible(self.refused and not self.busy and forceable(problems))
 
     def check_preflight(self) -> None:
         e = self.engine
@@ -309,6 +326,7 @@ class TopBar(QWidget):
         self.hold.setText("Starting…" if going_live else "Ending…")
         self.hold.setEnabled(False)
         self._show_error("")
+        self.refused = False
         self.anyway.hide()
 
         def done() -> None:
@@ -327,7 +345,7 @@ class TopBar(QWidget):
                 self._show_error("Not going live until the problems are fixed.")
             else:
                 self._show_error(("Couldn't go live: " if going_live else "Couldn't end: ") + why)
-            self.anyway.setVisible(refused)
+            self.refused = refused
             if refused:
                 self.check_preflight()
             done()

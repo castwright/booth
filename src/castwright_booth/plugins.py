@@ -65,6 +65,7 @@ PLAIN: dict[str, str] = {
     "data:write:own": "Save its own data",
     "chat:publish": "Publish chat",
     "chat:read": "Read chat",
+    "chat:feed:youtube": "Hear YouTube chat from Castwright while live",
     "events:read": "Read stream events, goals, credits and the overlay pages",
     "actions:provide": "Offer actions for the booth, the tablet and the Stream Deck",
     "actions:invoke": "Run other plugins' actions",

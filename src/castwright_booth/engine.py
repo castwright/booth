@@ -206,6 +206,9 @@ class Engine(QObject):
         self.conn = conn
         self.state = empty_state()
         self.phase = CONNECTING
+        # Whether a `hello` has come: until then a None in `state` means "not heard yet",
+        # not "the engine has none" (booth#129).
+        self.heard = False
         self._socket_factory = socket_factory
         self._check = check or self._check_token_http
         # For this machine's own engine: rereads its token file, so a token that changed on
@@ -508,6 +511,7 @@ class Engine(QObject):
         if not isinstance(d, dict):
             d = {}
         if event == "hello":
+            self.heard = True
             s["catalog"] = d.get("catalog") or s["catalog"]
             s["program"] = d.get("program")
             s["live"] = d.get("live")
