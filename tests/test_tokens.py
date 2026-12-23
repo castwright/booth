@@ -11,6 +11,7 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit
 from shiboken6 import Shiboken
 
+from castwright_booth import plugins as pm
 from castwright_booth import tokens as tk
 from castwright_booth.connection import Connection
 from castwright_booth.engine import Engine
@@ -197,6 +198,10 @@ def test_the_scope_picker_has_the_engines_scopes_and_marks_live_control(panel):
     assert {
         "state:read",
         "chat:feed:youtube",
+        "points:read",
+        "points:spend",
+        "audio:duck",
+        "audio:monitor",
         "events:publish:external",
         "live:control",
         "themes:write",
@@ -207,6 +212,45 @@ def test_the_scope_picker_has_the_engines_scopes_and_marks_live_control(panel):
     assert tk.color("danger").name() in live.styleSheet()
     assert all(not b.styleSheet() for s, b in d.boxes.items() if s != "live:control")
     d.reject()
+
+
+#: castwright_api::scopes::SCOPES on the engine's main, less ``admin``. Add a scope here and in
+#: tk.SCOPES (with plain words in plugins.PLAIN) once its engine PR has merged.
+ENGINE_SCOPES = (
+    "state:read",
+    "data:read",
+    "data:write:own",
+    "chat:publish",
+    "chat:read",
+    "chat:feed:youtube",
+    "events:read",
+    "actions:provide",
+    "actions:invoke",
+    "points:read",
+    "points:spend",
+    "sources:provide",
+    "docks:provide",
+    "scenes:switch",
+    "scenes:edit",
+    "live:control",
+    "record:control",
+    "markers:write",
+    "stream-info:write",
+    "audio:write",
+    "audio:duck",
+    "audio:monitor",
+    "themes:write",
+)
+
+
+def test_scopes_match_the_engine_and_each_has_plain_words():
+    names = [s for s, _ in tk.SCOPES]
+    assert len(names) == len(set(names))
+    fixed = [s for s in names if not s.startswith("events:publish:")]
+    assert fixed == list(ENGINE_SCOPES)
+    assert all(what for _, what in tk.SCOPES)
+    missing = [s for s in fixed if s not in pm.PLAIN]
+    assert missing == []
 
 
 def test_make_needs_a_good_id_and_a_scope(panel):
