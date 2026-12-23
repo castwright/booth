@@ -178,6 +178,49 @@ COUNT_KEYS = ("viewers.*", "subs.*", "followers.*")
 METERS_MIX_KEY = "@mix"
 
 
+def is_unknown_method(why: str) -> bool:
+    """An engine that hasn't got the method: it says "no method" (older ones "unknown")."""
+    return "no method" in why or "unknown method" in why
+
+
+class RecordClock:
+    """How long the running recording has gone, with its paused stretches left out — the
+    way the engine's ``GetRecordStatus`` counts it (castwright/castwright#783).
+
+    ``/live`` says when the recording started and whether it's paused, but not how long it's
+    been paused in all, so the booth times the pauses it sees itself. A pause that was
+    already running when the booth connected counts from then: the clock can run ahead of
+    the engine's by the part of that pause the booth missed, never behind it.
+    """
+
+    def __init__(self) -> None:
+        self.since: float | None = None
+        self.paused_s = 0.0
+        self.paused_at: float | None = None
+
+    def take(self, live: Any, now: float) -> None:
+        """Follows ``live`` (a ``/live`` payload) at wall-clock time ``now``."""
+        live = live if isinstance(live, dict) else {}
+        since = live.get("recording_since_unix")
+        since = since if isinstance(since, (int, float)) and not isinstance(since, bool) else None
+        if since != self.since:
+            # Another recording, or none: its pauses aren't this one's.
+            self.since, self.paused_s, self.paused_at = since, 0.0, None
+        paused = since is not None and live.get("recording_paused") is True
+        if paused and self.paused_at is None:
+            self.paused_at = now
+        elif not paused and self.paused_at is not None:
+            self.paused_s += max(0.0, now - self.paused_at)
+            self.paused_at = None
+
+    def elapsed(self, now: float) -> float | None:
+        """Seconds recorded at ``now``, frozen while paused; None when nothing is recording."""
+        if self.since is None:
+            return None
+        end = self.paused_at if self.paused_at is not None else now
+        return max(0.0, end - self.since - self.paused_s)
+
+
 class CallError(str):
     """What a call's ``err`` gets: the engine's message, with its HTTP-style ``code`` when it
     sent one (``503`` busy, ``403`` the overlay token, ``404`` nothing by that id)."""
@@ -234,6 +277,12 @@ class Engine(QObject):
         # Whether a `hello` has come: until then a None in `state` means "not heard yet",
         # not "the engine has none" (booth#129).
         self.heard = False
+        #: The wall clock, in seconds: tests swap it to move time.
+        self.now: Callable[[], float] = time.time
+        #: The running recording's time, pauses left out (castwright/castwright#783).
+        self.record_clock = RecordClock()
+        #: The engine answered ``record.pause`` with "no method": no pausing on this one.
+        self.record_pause_missing = False
         self._socket_factory = socket_factory
         self._check = check or self._check_token_http
         # For this machine's own engine: rereads its token file, so a token that changed on
@@ -539,7 +588,9 @@ class Engine(QObject):
             self.heard = True
             s["catalog"] = d.get("catalog") or s["catalog"]
             s["program"] = d.get("program")
-            s["live"] = d.get("live")
+            # Another engine may be older: it has to answer `record.pause` again.
+            self.record_pause_missing = False
+            self.take_live(d.get("live"), emit=False)
             s["audio"] = d.get("audio")
             # Another engine may be older: it has to show `@mix` again.
             s["mix"] = None
@@ -584,8 +635,11 @@ class Engine(QObject):
                 s["program"]["scene"] = d.get("scene")
             self.changed.emit("program")
         elif event == "live":
-            s["live"] = d
-            self.changed.emit("live")
+            self.take_live(d)
+        elif event == "record":
+            # Recording started, stopped, paused or resumed — from here, a deck key, the
+            # obs-websocket or another client. It carries the whole of `/live`, plus `state`.
+            self.take_live({k: v for k, v in d.items() if k != "state"})
         elif event == "preflight":
             s["preflight"] = d
             self.changed.emit("preflight")
@@ -1253,10 +1307,64 @@ class Engine(QObject):
 
         def took(result: Any) -> None:
             if isinstance(result, dict):
-                self.state["live"] = result
-                self.changed.emit("live")
+                self.take_live(result)
 
         self.call("live.get", ok=took)
+
+    # ---- recording (castwright/castwright#783) ----
+
+    def take_live(self, live: Any, emit: bool = True) -> None:
+        """Keeps ``/live`` as the engine sent it (``live.get``, ``live.set``, the ``live``
+        and ``record`` events) and the recording clock in step with it."""
+        self.state["live"] = live if isinstance(live, dict) else None
+        self.record_clock.take(self.state["live"], self.now())
+        if emit:
+            self.changed.emit("live")
+
+    @property
+    def record_pause_supported(self) -> bool:
+        """Whether this engine pauses recordings: its ``/live`` says ``recording_paused``,
+        and it hasn't answered ``record.pause`` with "no method"."""
+        live = self.state["live"]
+        return (
+            not self.record_pause_missing and isinstance(live, dict) and "recording_paused" in live
+        )
+
+    @property
+    def recording(self) -> bool:
+        live = self.state["live"]
+        return isinstance(live, dict) and bool(live.get("recording"))
+
+    @property
+    def recording_paused(self) -> bool:
+        live = self.state["live"]
+        return self.recording and live.get("recording_paused") is True
+
+    def recording_elapsed(self, now: float | None = None) -> float | None:
+        """Seconds recorded, paused time left out; None when nothing is recording."""
+        self.record_clock.take(self.state["live"], self.now())
+        return self.record_clock.elapsed(self.now() if now is None else now)
+
+    def pause_recording(self, paused: bool, ok: Ok | None = None, err: Err | None = None) -> None:
+        """``record.pause`` or ``record.resume``. The reply is ``/live`` plus ``changed``
+        (false when it was that way already); 409 with nothing recording. The ``record`` event
+        that follows a change says the same, so taking both changes nothing twice. An engine
+        without the methods says "no method": the control goes for good on this engine."""
+
+        def done(r: Any) -> None:
+            if isinstance(r, dict):
+                self.take_live({k: v for k, v in r.items() if k != "changed"})
+            if ok:
+                ok(r)
+
+        def failed(why: str) -> None:
+            if is_unknown_method(why):
+                self.record_pause_missing = True
+                self.changed.emit("live")
+            if err:
+                err(why)
+
+        self.call("record.pause" if paused else "record.resume", {}, ok=done, err=failed)
 
     def reset_stats(self, err: Err | None = None) -> None:
         """Zeroes this session's stats counters on the engine (for every booth)."""

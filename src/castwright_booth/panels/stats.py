@@ -259,7 +259,7 @@ class StatsPanel(PanelWidget):
         ms = render.get("render_ms")
         return {
             "On air": clock(now - since) if live.get("live") and since else "off air",
-            "Recording": clock(now - rec) if rec else "not recording",
+            "Recording": self._recording(now) if rec else "not recording",
             "CPU": f"{js_round(cpu)} %" if cpu is not None else "—",
             "Memory": f"{js_round(mem):,} MB" if mem is not None else "—",
             "Disk free": data_size(disk * 1024 * 1024) if disk is not None else "",
@@ -267,6 +267,16 @@ class StatsPanel(PanelWidget):
             "Render time": f"{ms:.1f} ms" if ms is not None else "—",
             "Missed frames": lost(render.get("frames_missed"), render.get("missed_percent")),
         }
+
+    def _recording(self, now: float) -> str:
+        """The recording's time, paused stretches left out (castwright/castwright#783)."""
+        live = self.state.get("live") or {}
+        e = self.engine
+        elapsed = e.recording_elapsed(now) if e is not None else None
+        if elapsed is None:
+            elapsed = now - live.get("recording_since_unix")
+        text = clock(elapsed)
+        return f"{text} (paused)" if live.get("recording_paused") is True else text
 
     def levels(self) -> dict[str, str | None]:
         stats = self.state.get("stats") or {}
