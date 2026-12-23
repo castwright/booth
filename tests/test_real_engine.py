@@ -17,6 +17,7 @@ import signal
 import socket
 import subprocess
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -26,6 +27,7 @@ from PySide6.QtCore import Qt
 from castwright_booth.connection import Connection
 from castwright_booth.engine import OPEN, RECONNECTING, UNAUTHORIZED, Engine
 from castwright_booth.layouts import QT_KEY, qt_state
+from castwright_booth.panels import TreatsPanel
 from castwright_booth.window import MainWindow
 
 BINARY = os.environ.get("CASTWRIGHT_TEST_ENGINE", "")
@@ -105,6 +107,11 @@ class RealEngine:
             CASTWRIGHT_API_TOKEN_FILE=str(self.tmp / "token"),
             CASTWRIGHT_LAYOUTS_DIR=str(self.tmp / "layouts"),
             CASTWRIGHT_THEMES_DIR=str(self.tmp / "themes"),
+            # The treat queue and menu sit beside this one.
+            CASTWRIGHT_TOKENS_FILE=str(self.tmp / "tokens.json"),
+            # Nothing of this machine's own: not its settings, events or sign-ins.
+            HOME=str(self.tmp),
+            CASTWRIGHT_PLATFORMS="off",
         )
         for k in ("CASTWRIGHT_VA_JPEG", "CASTWRIGHT_VA_DMABUF", "CASTWRIGHT_API_TOKEN"):
             env.pop(k, None)
@@ -392,3 +399,53 @@ def test_use_on_stream_sets_the_engines_active_theme(qtbot, owner, engine, setti
     d.reject()
     assert themes.kept_id == "dark"
     qapp.setStyleSheet("")
+
+
+def test_the_treat_queue_survives_an_engine_that_is_killed(qtbot, owner, engine):
+    try:
+        engine.http("GET", "/treats/queue")
+    except urllib.error.HTTPError:
+        pytest.skip("this engine has no treat queue")
+    e, _ = connected(qtbot, owner, engine.conn)
+    panel = TreatsPanel()
+    qtbot.addWidget(panel)
+    panel.show()
+    panel.set_engine(e)
+    q = panel.queue
+    qtbot.waitUntil(lambda: q.add.isEnabled(), timeout=5000)
+
+    def add(who: str, price: float) -> None:
+        q.add.click()
+        q.form.who.setText(who)
+        q.form.restaurant.setText("Taco Spot")
+        q.form.name.setText("Burrito")
+        q.form.price.setValue(price)
+        q.form.done.click()
+        qtbot.waitUntil(lambda: not q.form.isVisible(), timeout=5000)
+
+    add("Pat", 9)
+    q.ask_amount = lambda *_a: 15.0
+    q.buttons["amount-0"].click()
+    qtbot.waitUntil(lambda: bool(q.data()["thresholds"]), timeout=5000)
+    assert q.data()["pools"][0]["short_cents"] == 600
+
+    engine.proc.kill()
+    engine.proc.wait(10)
+    qtbot.waitUntil(lambda: e.phase == RECONNECTING, timeout=10_000)
+    engine.start()
+    qtbot.waitUntil(lambda: e.phase == OPEN and q.add.isEnabled(), timeout=20_000)
+    assert [t["from"] for t in q.treats("waiting")] == ["Pat"]
+
+    # Another client's change shows here too.
+    item = {"app": "doordash", "restaurant": "taco spot", "name": "Taco", "price_cents": 700}
+    engine.http("POST", "/treats/queue", {"from": "know1", "item": item})
+    qtbot.waitUntil(lambda: q.data()["pools"][0]["reason"] == "reached", timeout=5000)
+    engine.http("POST", "/treats/queue/food-run", {"at_ms": int(time.time() * 1000) + 1500})
+    qtbot.waitUntil(lambda: q.data()["food_run_ms"] is not None, timeout=5000)
+    qtbot.waitUntil(lambda: q.data()["now_ms"] > q.data()["food_run_ms"], timeout=5000)
+
+    q.buttons["ordered-0"].click()
+    qtbot.waitUntil(lambda: not q.data()["pools"], timeout=5000)
+    assert len(q.treats("ordered")) == 2
+    engine.http("DELETE", "/treats/queue/1")
+    qtbot.waitUntil(lambda: len(q.treats("ordered")) == 1, timeout=5000)

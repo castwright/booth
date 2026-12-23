@@ -116,6 +116,10 @@ def empty_state() -> dict[str, Any]:
         # one; `recent`, ended ones newest first; `limits`; `available`), from `hello` and
         # every `poll` event. None for an engine without polls.
         "polls": None,
+        # Treats waiting to be ordered (booth#93): `treats.queue.get`'s payload (`treats`,
+        # `pools`, `thresholds`, `food_run_ms`, `now_ms`), from the connect and every
+        # `treats.queue` event. None for an engine without the queue.
+        "treats": None,
     }
 
 
@@ -536,6 +540,7 @@ class Engine(QObject):
             self._fetch_chat()
             self.call("providers.get", ok=self._take_providers)
             self.call("plugins.list", ok=self._take_plugins)
+            self.fetch_treats()
             self.changed.emit("all")
         elif event == "program.scene":
             if s["program"] is not None:
@@ -620,6 +625,8 @@ class Engine(QObject):
             self._take_goals(d)
         elif event == "poll":
             self._take_poll(d.get("poll"))
+        elif event == "treats.queue":
+            self._take_treats(d)
         elif event == "stream.totals":
             if self._take_totals(d):
                 # Whatever of the new stream came before this, in case it came first.
@@ -891,6 +898,33 @@ class Engine(QObject):
                 ok(r)
 
         self.call("polls.end", {}, ok=done, err=err)
+
+    # ---- treats (booth#93) ----
+
+    def _take_treats(self, d: Any) -> None:
+        """The queue, whole. Anything else leaves an engine without one (None)."""
+        good = isinstance(d, dict) and all(isinstance(d.get(k), list) for k in ("treats", "pools"))
+        self.state["treats"] = d if good else None
+        self.changed.emit("treats")
+
+    def fetch_treats(self) -> None:
+        self.call("treats.queue.get", ok=self._take_treats, err=lambda _w: self._take_treats(None))
+
+    def change_treats(
+        self,
+        what: str,
+        params: dict[str, Any],
+        ok: Callable[[], None] | None = None,
+        err: Err | None = None,
+    ) -> None:
+        """``treats.queue.<what>``. Every one answers with the queue as it is after it."""
+
+        def done(r: Any) -> None:
+            self._take_treats(r)
+            if ok:
+                ok()
+
+        self.call(f"treats.queue.{what}", params, ok=done, err=err)
 
     # ---- goals (castwright/castwright#224) ----
 
