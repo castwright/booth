@@ -3,8 +3,9 @@ once you've thanked them (booth#26).
 
 Each row has a tick box, the platform, the kind, the name, how much, and the time, with the
 viewer's message on a second line cut to fit (the booth is off air, so it's shown here). A click
-or Space ticks a row off or back on. Ticks go through ``stream-events.ack``, so the tablet and
-the Stream Deck see them too. The filters are remembered on this booth.
+on the tick box, or Space, ticks a row off or back on; a click anywhere else only selects it.
+Ticks go through ``stream-events.ack``, so the tablet and the Stream Deck see them too. The
+filters are remembered on this booth.
 
 A gift's recipients fold under the gift's row (booth#44), and a hype train's end updates its
 start's row. Over the list, the alert strip holds and lets go of the engine's alert queue, skips
@@ -24,6 +25,7 @@ from PySide6.QtGui import (
     QFont,
     QFontMetrics,
     QKeyEvent,
+    QMouseEvent,
     QPainter,
     QPainterPath,
     QPen,
@@ -233,6 +235,12 @@ class RowDelegate(QStyledItemDelegate):
     PAD = 6
     TICK = 16
 
+    @classmethod
+    def in_tick(cls, rect: QRect, x: int) -> bool:
+        """Whether ``x`` is in the tick box's column of a row drawn in ``rect``, padding and
+        all, so a click needn't land on the box's few pixels."""
+        return rect.left() <= x < rect.left() + cls.PAD + cls.TICK + 4
+
     def _fonts(self, option: QStyleOptionViewItem) -> tuple[QFont, QFont]:
         base = QFont(option.font)
         bold = QFont(base)
@@ -384,7 +392,8 @@ class RowDelegate(QStyledItemDelegate):
 
 
 class EventList(QListWidget):
-    """The rows. A click or Space ticks the row; ``tick`` is called with its event."""
+    """The rows. A click on the tick box or Space ticks the row (``tick`` is called with its
+    event); a click elsewhere only selects it, to read its alerts or replay it."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -398,7 +407,17 @@ class EventList(QListWidget):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setUniformItemSizes(False)
         self.setFrameShape(QListWidget.Shape.NoFrame)
-        self.itemClicked.connect(lambda item: self.tick(item.data(EVENT_ROLE)))
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        super().mouseReleaseEvent(event)
+        pos = event.position().toPoint()
+        item = self.itemAt(pos)
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and item is not None
+            and RowDelegate.in_tick(self.visualItemRect(item), pos.x())
+        ):
+            self.tick(item.data(EVENT_ROLE))
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         item = self.currentItem()

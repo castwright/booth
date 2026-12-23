@@ -38,6 +38,7 @@ def rig(qtbot, owner):
 @pytest.fixture
 def panel(rig):
     p = rig.start(TreatsPanel(), with_relay(state="live", signed_in=True, menu="saved"))
+    p.tabs.setCurrentIndex(1)
     rig.reply("treats.menu.get", {"menu": MENU})
     return p
 

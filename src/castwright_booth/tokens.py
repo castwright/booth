@@ -59,6 +59,7 @@ SCOPES: tuple[tuple[str, str], ...] = (
     ("data:write:own", "Write keys under plugin.<id>.*, where <id> is this token's id"),
     ("chat:publish", "Publish to the chat stream"),
     ("chat:read", "Read the chat stream"),
+    ("chat:feed:youtube", "Hear the engine's own YouTube chat feed (chat.youtube.* events)"),
     ("events:read", "Read stream events, goals, credits and the overlay pages"),
     ("events:publish:external", "Send stream events in through POST /stream-events"),
     ("events:publish:twitch", "Publish Twitch stream events (needs the events slot)"),

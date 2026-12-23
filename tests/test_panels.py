@@ -1,10 +1,11 @@
 """The built-in panels against a fake engine: scenes, mixer, sources, destinations, stats."""
 
 import json
+import math
 import time
 
 import pytest
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QApplication
 
 from castwright_booth.connection import Connection
@@ -250,11 +251,11 @@ def test_the_mixer_shows_each_strip(mixer):
     mic, cam = mixer.strips["mic"], mixer.strips["webcam"]
     assert mic.name.text() == "Microphone"
     assert mic.mute.text() == "Mute"
-    assert mic.fader.value() == 100
+    assert mixer_mod.fader_to_volume(mic.fader.value()) == 1.0
     assert mic.db.text() == "0.0 dB"
     assert cam.mute.text() == "Muted"
     assert cam.mute.property("cwRole") == "danger"
-    assert cam.fader.value() == 50
+    assert cam.fader.value() == mixer_mod.volume_to_fader(0.5)
     assert cam.db.text() == "-6.0 dB"
 
 
@@ -269,12 +270,43 @@ def test_mute_toggles_through_the_engine(rig, mixer):
 
 def test_a_fader_move_is_sent_once_it_settles(rig, mixer, monkeypatch):
     fader = mixer.strips["mic"].fader
-    for v in (90, 80, 70):
+    for v in (80, 78, 75):  # 0.5 dB a step down from unity
         fader.setValue(v)
-    assert mixer.strips["mic"].db.text() == "-3.1 dB"
+    assert mixer.strips["mic"].db.text() == "-3.0 dB"
     assert rig.calls("audio.set") == []
     rig.qtbot.waitUntil(lambda: bool(rig.calls("audio.set")), timeout=1000)
-    assert [c["params"] for c in rig.calls("audio.set")] == [{"source": "mic", "volume": 0.7}]
+    assert [c["params"] for c in rig.calls("audio.set")] == [{"source": "mic", "volume": 0.7079}]
+
+
+def test_the_fader_moves_in_db(rig, mixer, qtbot):
+    # Background levels get room on the fader, not the first click (booth#125).
+    def db(pos):
+        v = mixer_mod.fader_to_volume(pos)
+        return -math.inf if v <= 0 else 20 * math.log10(v)
+
+    positions = [db(p) for p in range(mixer_mod.FADER_MAX + 1)]
+    assert positions[0] == -math.inf
+    assert positions == sorted(positions)
+    assert round(positions[1]) == -60 and round(positions[-1]) == 6
+    # Every level from -50 to +6 dB is within 1 dB of a step, and the arrow keys take each step.
+    for want in range(-50, 7):
+        assert min(abs(d - want) for d in positions[1:]) <= 1
+    # Steps are finer near unity than near the bottom.
+    assert positions[2] - positions[1] == pytest.approx(1, abs=0.01)
+    unity = mixer_mod.volume_to_fader(1.0)
+    assert positions[unity] - positions[unity - 1] == pytest.approx(0.5, abs=0.01)
+    fader = mixer.strips["mic"].fader
+    fader.setFocus()
+    before = fader.value()
+    qtbot.keyClick(fader, Qt.Key.Key_Left)
+    assert fader.value() == before - 1
+    assert mixer.strips["mic"].db.text() == "-0.5 dB"
+    # A strip the engine sets at 0.01 or 0.03 sits at -40 or -30 dB, well up the travel.
+    for v, want in ((0.01, -40), (0.03, -30)):
+        rig.send({"event": "audio.strip", "data": {"source": "webcam", "volume": v}})
+        pos = mixer.strips["webcam"].fader.value()
+        assert round(db(pos)) == want
+        assert pos > mixer_mod.FADER_MAX // 5
 
 
 def test_a_held_fader_is_left_alone(rig, mixer):

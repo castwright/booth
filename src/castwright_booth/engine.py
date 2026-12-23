@@ -125,6 +125,10 @@ def empty_state() -> dict[str, Any]:
         # The last stream marker this booth heard of (castwright/castwright#687), from a
         # `markers.add` reply or a `marker` event: {id, offset_ms, note?, twitch?, …}.
         "marker": None,
+        # Treats waiting to be ordered (booth#93): `treats.queue.get`'s payload (`treats`,
+        # `pools`, `thresholds`, `food_run_ms`, `now_ms`), from the connect and every
+        # `treats.queue` event. None for an engine without the queue.
+        "treats": None,
     }
 
 
@@ -218,6 +222,9 @@ class Engine(QObject):
         self.conn = conn
         self.state = empty_state()
         self.phase = CONNECTING
+        # Whether a `hello` has come: until then a None in `state` means "not heard yet",
+        # not "the engine has none" (booth#129).
+        self.heard = False
         self._socket_factory = socket_factory
         self._check = check or self._check_token_http
         # For this machine's own engine: rereads its token file, so a token that changed on
@@ -520,6 +527,7 @@ class Engine(QObject):
         if not isinstance(d, dict):
             d = {}
         if event == "hello":
+            self.heard = True
             s["catalog"] = d.get("catalog") or s["catalog"]
             s["program"] = d.get("program")
             s["live"] = d.get("live")
@@ -552,6 +560,7 @@ class Engine(QObject):
             self._fetch_chat()
             self.call("providers.get", ok=self._take_providers)
             self.call("plugins.list", ok=self._take_plugins)
+            self.fetch_treats()
             self.changed.emit("all")
         elif event == "program.scene":
             if s["program"] is not None:
@@ -568,6 +577,11 @@ class Engine(QObject):
                 if strip.get("source") == d.get("source"):
                     strip.update(d)
             self.changed.emit("audio")
+        elif event in ("audio.monitor", "audio.guest", "audio.program"):
+            # The headphones, the guest send or Program's master section changed.
+            if s["audio"] is not None:
+                s["audio"][event.removeprefix("audio.")] = d
+                self.changed.emit("audio")
         elif event == "audio.meters":
             s["meters"] = d
             self.changed.emit("meters")
@@ -640,6 +654,8 @@ class Engine(QObject):
             self._take_prediction(d.get("prediction"))
         elif event == "marker":
             self._take_marker(d.get("marker"))
+        elif event == "treats.queue":
+            self._take_treats(d)
         elif event == "stream.totals":
             if self._take_totals(d):
                 # Whatever of the new stream came before this, in case it came first.
@@ -1026,6 +1042,33 @@ class Engine(QObject):
 
         self.call("live.youtube-retry", {}, ok=done, err=err)
 
+    # ---- treats (booth#93) ----
+
+    def _take_treats(self, d: Any) -> None:
+        """The queue, whole. Anything else leaves an engine without one (None)."""
+        good = isinstance(d, dict) and all(isinstance(d.get(k), list) for k in ("treats", "pools"))
+        self.state["treats"] = d if good else None
+        self.changed.emit("treats")
+
+    def fetch_treats(self) -> None:
+        self.call("treats.queue.get", ok=self._take_treats, err=lambda _w: self._take_treats(None))
+
+    def change_treats(
+        self,
+        what: str,
+        params: dict[str, Any],
+        ok: Callable[[], None] | None = None,
+        err: Err | None = None,
+    ) -> None:
+        """``treats.queue.<what>``. Every one answers with the queue as it is after it."""
+
+        def done(r: Any) -> None:
+            self._take_treats(r)
+            if ok:
+                ok()
+
+        self.call(f"treats.queue.{what}", params, ok=done, err=err)
+
     # ---- goals (castwright/castwright#224) ----
 
     def _take_goals(self, d: Any, emit: bool = True) -> None:
@@ -1358,6 +1401,17 @@ class Engine(QObject):
         if isinstance(audio, dict) and isinstance(audio.get("strips"), list):
             self.state["audio"] = audio
             self.changed.emit("audio")
+
+    def refresh_audio(self, done: Callable[[], None] | None = None) -> None:
+        """Reads the mixer again (``audio.get``): the buses' meters and how far each strip is
+        ducked come only from there. ``done`` runs once it's answered or failed."""
+
+        def ok(audio: Any) -> None:
+            self._take_audio(audio)
+            if done:
+                done()
+
+        self.call("audio.get", ok=ok, err=lambda _why: done() if done else None)
 
     def _take_profiles(self, p: Any) -> None:
         if not isinstance(p, dict):
