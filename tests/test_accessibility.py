@@ -61,6 +61,22 @@ def test_the_main_window_names_every_control(qtbot, settings):
     assert unnamed(window) == []
 
 
+def mnemonic(text: str) -> str | None:
+    """The letter after a lone ``&`` in a menu label (``&&`` is a literal ampersand)."""
+    i = text.replace("&&", "").find("&")
+    return text.replace("&&", "")[i + 1].lower() if i >= 0 else None
+
+
+def test_no_two_menu_items_share_a_mnemonic(qtbot, settings):
+    # Two the same and Alt+letter only cycles between them (booth#128).
+    window = MainWindow(settings=settings)
+    qtbot.addWidget(window)
+    menus = [window.menu, *(a.menu() for a in window.menu.actions() if a.menu())]
+    for menu in menus:
+        letters = [m for a in menu.actions() if (m := mnemonic(a.text()))]
+        assert len(letters) == len(set(letters)), [a.text() for a in menu.actions()]
+
+
 def test_the_scene_editor_names_every_control(ed):
     assert unnamed(ed) == []
     ed.select(1)

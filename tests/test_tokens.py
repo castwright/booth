@@ -302,7 +302,9 @@ def test_the_booth_menu_opens_the_plugin_managers_tokens_tab(qtbot, settings, en
     window = MainWindow(settings=settings)
     qtbot.addWidget(window)
     action = next(
-        a for a in window.menu.actions()[0].menu().actions() if "tokens" in a.text().lower()
+        a
+        for a in window.menu.actions()[0].menu().actions()
+        if "tokens" in a.text().replace("&", "").lower()
     )
     window.engine = engine
     action.trigger()
