@@ -69,14 +69,19 @@ PLAIN: dict[str, str] = {
     "events:read": "Read stream events, goals, credits and the overlay pages",
     "actions:provide": "Offer actions for the booth, the tablet and the Stream Deck",
     "actions:invoke": "Run other plugins' actions",
+    "points:read": "See viewers' points balances",
+    "points:spend": "Spend viewers' points",
     "sources:provide": "Offer browser sources for scenes",
     "docks:provide": "Offer docks for the booth",
     "scenes:switch": "Switch scenes and the stream type",
     "scenes:edit": "Read and change your scenes",
     LIVE_SCOPE: "Go live and end the stream",
     "record:control": "Start and stop recording",
+    "markers:write": "Drop stream markers",
     "stream-info:write": "Change the stream's title, category and tags",
     "audio:write": "Change volume, mute and audio sync",
+    "audio:duck": "Turn ducking on and off",
+    "audio:monitor": "Change what's in your headphones",
     "themes:write": "Install and switch themes",
 }
 
@@ -90,6 +95,7 @@ HEAVY = frozenset(
         "record:control",
         "stream-info:write",
         "audio:write",
+        "audio:duck",
         "themes:write",
         "actions:invoke",
     }

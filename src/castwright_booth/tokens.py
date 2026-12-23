@@ -52,7 +52,9 @@ LIVE_SCOPE = "live:control"
 
 #: What a token can carry and what each allows, in the engine's order
 #: (``castwright_api::scopes::SCOPES``, less ``admin``, plus the publish scopes it takes:
-#: ``events:publish:<platform>``).
+#: ``events:publish:<platform>``). A new engine scope is one line here and one in
+#: :data:`castwright_booth.plugins.PLAIN`; the dialog lays the boxes out from this list, and
+#: tests/test_tokens.py checks both lists against each other.
 SCOPES: tuple[tuple[str, str], ...] = (
     ("state:read", "Read status, stats, program, audio, scenes and their stills"),
     ("data:read", "Read on-air data keys, and its own plugin.<id>.* keys"),
@@ -66,6 +68,8 @@ SCOPES: tuple[tuple[str, str], ...] = (
     ("events:publish:youtube", "Publish YouTube stream events (needs the events slot)"),
     ("actions:provide", "Offer actions"),
     ("actions:invoke", "Call other plugins' actions"),
+    ("points:read", "Read viewers' points balances"),
+    ("points:spend", "Spend from a viewer's points"),
     ("sources:provide", "Offer browser sources"),
     ("docks:provide", "Offer booth docks"),
     ("scenes:switch", "Put scenes on program and pick the stream type"),
@@ -75,6 +79,8 @@ SCOPES: tuple[tuple[str, str], ...] = (
     ("markers:write", "Drop stream markers"),
     ("stream-info:write", "Change the stream's title and info"),
     ("audio:write", "Change the mixer"),
+    ("audio:duck", "Turn a strip's ducking on and off, and nothing else"),
+    ("audio:monitor", "Change the headphones: device, level, mute and which strips are in them"),
     ("themes:write", "Install and switch themes"),
 )
 
