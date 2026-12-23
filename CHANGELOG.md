@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.20](https://github.com/castwright/booth/compare/v0.1.19...v0.1.20) (2026-12-23)
+
+
+### Features
+
+* **record:** pause and resume the recording from the top bar ([c309311](https://github.com/castwright/booth/commit/c30931104dccaf71ddbda6b85936c1cafdbff8ae))
+* **record:** pause and resume the recording from the top bar ([60933a1](https://github.com/castwright/booth/commit/60933a1da6e03e62e26bee01b1fbb5bff0bb6c95))
+
 ## [0.1.19](https://github.com/castwright/booth/compare/v0.1.18...v0.1.19) (2026-12-23)
 
 
