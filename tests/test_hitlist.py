@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QStyleOptionViewItem
 
@@ -68,7 +68,10 @@ def names(panel):
 
 
 def click(panel, row):
-    panel.list.itemClicked.emit(panel.list.item(row))
+    """A real click on the row's tick box."""
+    rect = panel.list.visualItemRect(panel.list.item(row))
+    pos = QPoint(rect.left() + RowDelegate.PAD + RowDelegate.TICK // 2, rect.center().y())
+    QTest.mouseClick(panel.list.viewport(), Qt.MouseButton.LeftButton, pos=pos)
 
 
 # ---- what a row says ----
@@ -246,12 +249,20 @@ def test_the_window_has_a_hit_list(qtbot, settings):
 
 
 def test_clicks_land_on_rows(panel):
-    # A real click, not just the signal: the row under it is the one ticked.
-    rect = panel.list.visualItemRect(panel.list.item(3))
+    # A real click on the tick box: the row under it is the one ticked.
     seen = []
     panel.list.tick = seen.append
-    QTest.mouseClick(panel.list.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
+    click(panel, 3)
     assert [e["id"] for e in seen] == [1]
+
+
+def test_a_click_off_the_tick_box_only_selects(rig, panel):
+    # Selecting a row to read or replay it mustn't tick it (booth#127).
+    rect = panel.list.visualItemRect(panel.list.item(2))
+    QTest.mouseClick(panel.list.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
+    assert panel.list.currentRow() == 2
+    assert not rig.calls("stream-events.ack")
+    assert not panel.list.item(2).data(EVENT_ROLE).get("ack")
 
 
 # ---- moderators' removals (booth#40) ----
