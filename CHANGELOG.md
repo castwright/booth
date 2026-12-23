@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.16](https://github.com/castwright/booth/compare/v0.1.15...v0.1.16) (2026-12-23)
+
+
+### Bug Fixes
+
+* **tokens:** add the engine's newer scopes; test dock teardown ([6a8b273](https://github.com/castwright/booth/commit/6a8b2734fa53687ce593fa103132d2577b9f5ddb))
+* **tokens:** add the points and audio duck/monitor scopes from the engine ([d77d1d0](https://github.com/castwright/booth/commit/d77d1d0f4b506b4a3828b230f88f48031eed357a))
+
 ## [0.1.15](https://github.com/castwright/booth/compare/v0.1.14...v0.1.15) (2026-12-23)
 
 
