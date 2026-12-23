@@ -313,7 +313,7 @@ class MainWindow(QMainWindow):
         plugins = QAction("&Plugins…", self)
         plugins.triggered.connect(lambda: self.show_plugins())
         booth.addAction(plugins)
-        tokens = QAction("API &tokens…", self)
+        tokens = QAction("API to&kens…", self)
         tokens.triggered.connect(self.show_tokens)
         booth.addAction(tokens)
         booth.addSeparator()

@@ -194,7 +194,13 @@ def test_the_scope_picker_has_the_engines_scopes_and_marks_live_control(panel):
     assert d is not None
     names = [s for s, _ in tk.SCOPES]
     assert "admin" not in names
-    assert {"state:read", "events:publish:external", "live:control", "themes:write"} <= set(names)
+    assert {
+        "state:read",
+        "chat:feed:youtube",
+        "events:publish:external",
+        "live:control",
+        "themes:write",
+    } <= set(names)
     assert list(d.boxes) == names
     live = d.boxes["live:control"]
     assert "can go live" in live.text()
@@ -302,7 +308,9 @@ def test_the_booth_menu_opens_the_plugin_managers_tokens_tab(qtbot, settings, en
     window = MainWindow(settings=settings)
     qtbot.addWidget(window)
     action = next(
-        a for a in window.menu.actions()[0].menu().actions() if "tokens" in a.text().lower()
+        a
+        for a in window.menu.actions()[0].menu().actions()
+        if "tokens" in a.text().replace("&", "").lower()
     )
     window.engine = engine
     action.trigger()
