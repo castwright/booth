@@ -28,9 +28,18 @@ jobs:
     # The macOS signing and notarization secrets (docs/macos-signing.md).
     secrets: inherit
 
+  # Runs whatever happened to the build: a macOS runner that never turns up
+  # (v0.1.17 to v0.1.21 waited on one) no longer holds back the .deb. Each
+  # installer goes up only when its own checks passed: the .dmg's artifact is
+  # uploaded only at the end of a passing macOS job, and the .deb needs the
+  # passed-lint-test and passed-deb-verify markers from ci.yml.
   attach:
     needs: build
+    if: ${{ always() && needs.build.result != 'skipped' }}
     runs-on: ubuntu-latest
+    concurrency:
+      group: release-assets-attach-${{ inputs.tag }}
+      cancel-in-progress: false
     steps:
       # The checksum script, from this workflow's commit rather than the tag,
       # so a tag older than the script can still be attached by hand. The
@@ -39,9 +48,20 @@ jobs:
         with:
           sparse-checkout: scripts
 
+      # Either can be missing after a failed or cancelled build: the attach
+      # step decides what that means.
       - uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
+          pattern: castwright-booth-*
           path: dist
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: passed-*
+          path: passed
           merge-multiple: true
 
       - name: Attach to the release
@@ -50,6 +70,11 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           shopt -s nullglob
+          mkdir -p dist passed
+          if [ ! -e passed/passed-lint-test ] || [ ! -e passed/passed-deb-verify ]; then
+            echo "the .deb's checks didn't pass: not attaching it"
+            rm -f dist/*.deb
+          fi
           # GitHub renames an asset on upload: a space becomes "-" and a "~"
           # (the .deb's 1~ubuntu-resolute) becomes ".". Rename first, so
           # SHA256SUMS names the files the release ends up with.
@@ -58,8 +83,12 @@ jobs:
             mv "$f" "${n//\~/.}"
           done
           files=(dist/*.deb dist/*.dmg)
-          if [ ${#files[@]} -eq 0 ]; then echo "no installers built"; ls -l dist; exit 1; fi
+          if [ ${#files[@]} -eq 0 ]; then echo "no installers passed"; ls -l dist; exit 1; fi
           ls -l "${files[@]}"
-          # Hashed after the renames, so the names match the release's assets.
-          bash scripts/release-sha256sums.sh dist
-          gh release upload "$TAG" "${files[@]}" dist/SHA256SUMS --clobber -R "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" "${files[@]}" --clobber -R "$GITHUB_REPOSITORY"
+          # SHA256SUMS covers every installer the release has, so one attached
+          # by an earlier run (the .deb before the .dmg) stays in it.
+          mkdir all
+          gh release download "$TAG" -D all -p '*.deb' -p '*.dmg' -R "$GITHUB_REPOSITORY"
+          bash scripts/release-sha256sums.sh all
+          gh release upload "$TAG" all/SHA256SUMS --clobber -R "$GITHUB_REPOSITORY"

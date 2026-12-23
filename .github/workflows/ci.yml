@@ -75,6 +75,17 @@ jobs:
       - name: Pytest
         run: uv run pytest
 
+      # A release attaches the .deb only when this passed (release-assets.yml).
+      - name: Say it passed
+        if: inputs.full
+        run: echo ok > passed-lint-test
+      - uses: actions/upload-artifact@v4
+        if: inputs.full
+        with:
+          name: passed-lint-test
+          path: passed-lint-test
+          retention-days: 7
+
   # The bench installs what CI builds. Built inside ubuntu:26.04, not on the
   # runner: Briefcase links the package against the build host's Python, and
   # the bench runs 3.14.
@@ -233,6 +244,17 @@ jobs:
               exit 1
             fi
           done
+
+      # A release attaches the .deb only when this passed (release-assets.yml).
+      - name: Say it passed
+        if: inputs.full
+        run: echo ok > passed-deb-verify
+      - uses: actions/upload-artifact@v4
+        if: inputs.full
+        with:
+          name: passed-deb-verify
+          path: passed-deb-verify
+          retention-days: 7
 
   # Universal (arm64 + x86_64). A release or a run by hand signs it with the
   # Developer ID and has Apple notarize and staple both the app and the .dmg
