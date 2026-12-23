@@ -4,7 +4,10 @@
 paused stretch is left out of the file, and streaming doesn't notice. The control only works
 while something is recording — started by going live, a deck key or another client — and
 beside it the recording's time reads ``REC 0:12:34``, or ``Paused 0:12:34`` frozen while
-paused. Paused time doesn't count, the same as the engine's ``GetRecordStatus``.
+paused. Paused time doesn't count, the same as the engine's ``GetRecordStatus``. From engine
+0.1.123 the time is the engine's own ``recording_ms`` (castwright/castwright#801), reset from
+each ``/live`` and ``record`` event and ticked on locally between them; older engines are timed
+by the booth.
 
 A pause from anywhere else (a Stream Deck, the obs-websocket, another booth) comes as a
 ``record`` event and shows here the same way. A press from this booth isn't echoed: the reply

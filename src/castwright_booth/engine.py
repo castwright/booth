@@ -187,38 +187,79 @@ class RecordClock:
     """How long the running recording has gone, with its paused stretches left out — the
     way the engine's ``GetRecordStatus`` counts it (castwright/castwright#783).
 
-    ``/live`` says when the recording started and whether it's paused, but not how long it's
-    been paused in all, so the booth times the pauses it sees itself. A pause that was
-    already running when the booth connected counts from then: the clock can run ahead of
-    the engine's by the part of that pause the booth missed, never behind it.
+    Engines from 0.1.123 send the time themselves (castwright/castwright#801):
+    ``recording_ms`` recorded and ``recording_paused_ms`` paused in all, on ``/live``,
+    ``live.get`` and the ``record`` event, both left out when nothing is recording. Each one
+    that arrives resets the clock to the engine's count; between them it ticks on locally,
+    and holds while paused.
+
+    An older engine only says when the recording started and whether it's paused, so the
+    booth times the pauses it sees itself. A pause that was already running when the booth
+    connected counts from then: that clock can run ahead of the engine's by the part of the
+    pause the booth missed, never behind it.
     """
 
     def __init__(self) -> None:
         self.since: float | None = None
+        #: Seconds recorded and paused at :attr:`at`, and whether it was paused then.
+        self.recorded_s = 0.0
         self.paused_s = 0.0
-        self.paused_at: float | None = None
+        self.at: float | None = None
+        self.paused = False
+        #: Whether the last count came from the engine rather than the booth's own timing.
+        self.from_engine = False
+        self._last: Any = None
 
     def take(self, live: Any, now: float) -> None:
         """Follows ``live`` (a ``/live`` payload) at wall-clock time ``now``."""
+        if live is self._last and live is not None:
+            # The same payload again: nothing new, and the engine's count in it is stale.
+            return
+        self._last = live
         live = live if isinstance(live, dict) else {}
-        since = live.get("recording_since_unix")
-        since = since if isinstance(since, (int, float)) and not isinstance(since, bool) else None
+        since = _number(live.get("recording_since_unix"))
         if since != self.since:
-            # Another recording, or none: its pauses aren't this one's.
-            self.since, self.paused_s, self.paused_at = since, 0.0, None
-        paused = since is not None and live.get("recording_paused") is True
-        if paused and self.paused_at is None:
-            self.paused_at = now
-        elif not paused and self.paused_at is not None:
-            self.paused_s += max(0.0, now - self.paused_at)
-            self.paused_at = None
+            # Another recording, or none: its time isn't this one's.
+            self.since, self.at, self.from_engine = since, None, False
+            self.recorded_s = self.paused_s = 0.0
+        if since is None:
+            self.paused = False
+            return
+        paused = live.get("recording_paused") is True
+        recorded, paused_for = (
+            _number(live.get("recording_ms")),
+            _number(live.get("recording_paused_ms")),
+        )
+        if recorded is not None:
+            self.recorded_s = max(0.0, recorded / 1000)
+            self.paused_s = max(0.0, paused_for / 1000) if paused_for is not None else self.paused_s
+            self.from_engine = True
+        elif self.at is None:
+            # First sight of it, timed by the booth: everything so far was recorded.
+            self.recorded_s, self.paused_s = max(0.0, now - since), 0.0
+        else:
+            # Carried on from the last count, to now.
+            self.recorded_s = self.elapsed(now) or 0.0
+            self.paused_s = self.paused_for(now) or 0.0
+        self.at, self.paused = now, paused
 
     def elapsed(self, now: float) -> float | None:
         """Seconds recorded at ``now``, frozen while paused; None when nothing is recording."""
-        if self.since is None:
+        if self.since is None or self.at is None:
             return None
-        end = self.paused_at if self.paused_at is not None else now
-        return max(0.0, end - self.since - self.paused_s)
+        return self.recorded_s + (0.0 if self.paused else max(0.0, now - self.at))
+
+    def paused_for(self, now: float) -> float | None:
+        """Seconds paused in all at ``now``, a running pause included; None when nothing is
+        recording."""
+        if self.since is None or self.at is None:
+            return None
+        return self.paused_s + (max(0.0, now - self.at) if self.paused else 0.0)
+
+
+def _number(v: Any) -> float | None:
+    """``v`` if it's a number (not a bool), else None."""
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
 class CallError(str):
