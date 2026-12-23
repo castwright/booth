@@ -6,7 +6,8 @@ with a "Go live anyway" when going live anyway would get past them: an offline s
 a missing stream key or an unreachable destination. Mirrors the Tauri desk's ``main.ts``.
 
 While live, it also has the stream marker and says when YouTube viewers are on the waiting
-screen (:mod:`.live_tools`).
+screen (:mod:`.live_tools`). While recording, it pauses and resumes the recording
+(:mod:`.recording`).
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from PySide6.QtWidgets import (
 
 from .engine import OPEN, UNAUTHORIZED, Engine
 from .live_tools import MarkerControls, YouTubeWaiting
+from .recording import RecordPause
 
 HOLD_MS = 1200
 PREFLIGHT_EVERY_MS = 30_000
@@ -144,6 +146,7 @@ class TopBar(QWidget):
 
         self.marker = MarkerControls()
         self.youtube = YouTubeWaiting()
+        self.record = RecordPause()
 
         bar = QHBoxLayout()
         bar.setContentsMargins(8, 4, 8, 4)
@@ -155,6 +158,7 @@ class TopBar(QWidget):
         bar.addWidget(self.error, 3)
         bar.addWidget(self.anyway)
         bar.addWidget(self.marker)
+        bar.addWidget(self.record)
         bar.addWidget(self.hold)
 
         self.problems = QWidget()
@@ -170,6 +174,8 @@ class TopBar(QWidget):
         outer.addLayout(bar)
         self.marker.result.setContentsMargins(12, 0, 12, 4)
         outer.addWidget(self.marker.result)
+        self.record.result.setContentsMargins(12, 0, 12, 4)
+        outer.addWidget(self.record.result)
         outer.addWidget(self.youtube)
         outer.addWidget(self.problems)
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
@@ -194,6 +200,7 @@ class TopBar(QWidget):
             engine.changed.connect(self._on_change)
         self.marker.set_engine(engine)
         self.youtube.set_engine(engine)
+        self.record.set_engine(engine)
         self.render_all()
 
     def _on_change(self, change: str) -> None:
@@ -201,6 +208,7 @@ class TopBar(QWidget):
             return
         self.marker.on_change(change)
         self.youtube.on_change(change)
+        self.record.on_change(change)
         if change == "all":
             self.check_preflight()
         if change in ("all", "live", "phase"):
@@ -350,9 +358,10 @@ class TopBar(QWidget):
 
         def ok(result: Any) -> None:
             if isinstance(result, dict):
-                e.state["live"] = result
+                e.take_live(result, emit=False)
                 self.marker.render()
                 self.youtube.render()
+                self.record.render()
             done()
 
         def failed(why: str) -> None:

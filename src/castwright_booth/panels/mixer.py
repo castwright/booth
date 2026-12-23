@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..engine import is_unknown_method
 from .base import PanelWidget, color, muted_label, restyle
 from .format import db_to_pct, vol_db
 from .mixer_buses import (
@@ -78,11 +79,6 @@ VOICE_KINDS = frozenset({"pipewire-audio", "audio-input"})
 DUCKED_AT_DB = 0.5
 #: The meter push's key for the whole mix: a reserved id, never a strip.
 MIX_KEY = "@mix"
-
-
-def is_unknown_method(why: str) -> bool:
-    """An engine that hasn't got the method: it says "no method" (older ones "unknown")."""
-    return "no method" in why or "unknown method" in why
 
 
 def fader_to_volume(pos: int) -> float:
