@@ -1,4 +1,7 @@
-"""The treat menu (booth#93, castwright/castwright#442): what viewers can send as a gift card.
+"""Treats (booth#93): the queue of treats to order, and the menu viewers pick from.
+
+The **Queue** tab is :mod:`.treat_queue`. The rest of this file is the **Menu** tab
+(castwright/castwright#442): what viewers can send as a gift card.
 
 Viewers buy a delivery-app e-gift card on the app's own site and mail it to the treats inbox,
 with their name and the treat in the message. This panel is where the menu is kept: the page's
@@ -30,18 +33,16 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QTabWidget,
     QWidget,
 )
 
 from .base import PanelWidget, color, muted_label
+from .treat_queue import APP_NAMES, APPS, MAX_TEXT, TreatQueueView, dollars
 
-#: The delivery apps, as the relay names them.
-APPS = (("doordash", "DoorDash"), ("ubereats", "Uber Eats"), ("grubhub", "Grubhub"))
-APP_NAMES = dict(APPS)
 #: The relay's limits.
 MAX_ITEMS = 60
 MAX_IMAGE = 512 * 1024
-MAX_TEXT = 80
 #: A picture over the limit, or of another type, is re-encoded as a JPEG this wide at most.
 SHRINK_TO = 800
 
@@ -64,12 +65,6 @@ def unique_id(base: str, taken: set[str]) -> str:
         if cand not in taken:
             return cand
     return base
-
-
-def dollars(cents: int | None) -> str:
-    if not cents:
-        return ""
-    return f"${cents // 100}" if cents % 100 == 0 else f"${cents / 100:.2f}"
 
 
 def item_text(item: dict[str, Any]) -> str:
@@ -273,7 +268,7 @@ class ItemForm(QWidget):
 
 
 class TreatsPanel(PanelWidget):
-    redraw_on = ("status", "treats.menu")
+    redraw_on = ("status", "treats")
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -363,10 +358,17 @@ class TreatsPanel(PanelWidget):
         col.addWidget(self.list, 1)
         col.addLayout(row)
         col.addWidget(self.form)
-        outer = self.column(self)
-        outer.addWidget(self.scrolled(inner), 1)
-        outer.addWidget(self.error)
-        outer.addLayout(save_row)
+        menu = QWidget()
+        page = self.column(menu, margins=6)
+        page.addWidget(self.scrolled(inner), 1)
+        page.addWidget(self.error)
+        page.addLayout(save_row)
+        self.queue = TreatQueueView(self)
+        self.tabs = QTabWidget()
+        self.tabs.setObjectName("treats-tabs")
+        self.tabs.addTab(self.queue, "Queue")
+        self.tabs.addTab(menu, "Menu")
+        self.column(self).addWidget(self.tabs)
         self.render("all")
 
     # ---- loading ----
@@ -517,6 +519,11 @@ class TreatsPanel(PanelWidget):
         self.save.setText("Save menu*" if self.dirty else "Save menu")
 
     def render(self, change: str = "all") -> None:
+        self.queue.render()
+        waiting = len(self.queue.treats("waiting", "unfillable"))
+        self.tabs.setTabText(0, f"Queue ({waiting})" if waiting else "Queue")
+        if change == "treats":
+            return
         e = self.engine
         up = bool(e and e.is_open)
         if not up:
