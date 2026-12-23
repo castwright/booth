@@ -116,28 +116,67 @@ def test_holding_goes_live_then_holding_ends(qtbot, rig):
 def test_a_refusal_lists_the_problems_and_offers_anyway(qtbot, rig):
     bar, _e, _send, calls, reply, _ = rig
     hold(qtbot, bar, 150)
-    reply("live.set", error="Not going live: Twitch has no stream key.")
+    reply("live.set", error="Not going live: Overhead is offline: no signal.")
     assert bar.error.text() == "Not going live until the problems are fixed."
-    assert bar.anyway.isVisible()
     # It asks for the preflight again, and lists what the engine says, in its words.
     reply(
         "live.preflight",
         {
             "problems": [
-                {"severity": "fatal", "message": "Twitch has no stream key."},
-                {"severity": "warning", "message": "The webcam is offline."},
+                {
+                    "severity": "fatal",
+                    "area": "source",
+                    "subject": "overhead",
+                    "message": "Overhead is offline: no signal.",
+                },
+                {"severity": "warning", "area": "key", "message": "The mic has no login."},
             ],
             "refuse": True,
         },
     )
     texts = [w.text() for w in bar.problems.findChildren(type(bar.error))]
-    assert texts == ["• Twitch has no stream key.", "• The webcam is offline."]
+    assert texts == ["• Overhead is offline: no signal.", "• The mic has no login."]
     assert bar.problems.isVisible()
+    # An offline source is one going live anyway gets past.
+    assert bar.anyway.isVisible()
     bar.anyway.click()
     assert [c["params"] for c in calls() if c["method"] == "live.set"][-1] == {
         "live": True,
         "force": True,
     }
+
+
+@pytest.mark.parametrize(
+    ("area", "message"),
+    [
+        ("key", "Twitch has no stream key: not in the keyring."),
+        ("destination", "Can't reach Twitch (live.twitch.tv:1935): timed out."),
+    ],
+)
+def test_no_anyway_for_a_refusal_forcing_cant_fix(qtbot, rig, area, message):
+    # Going live anyway with no key or no route only goes out broken (booth#126).
+    bar, _e, send, _calls, reply, _ = rig
+    hold(qtbot, bar, 150)
+    reply("live.set", error=f"Not going live: {message}")
+    offline = {"severity": "fatal", "area": "source", "message": "Overhead is offline."}
+    reply(
+        "live.preflight",
+        {"problems": [offline, {"severity": "fatal", "area": area, "message": message}]},
+    )
+    assert bar.error.text() == "Not going live until the problems are fixed."
+    assert bar.problems.isVisible()
+    assert not bar.anyway.isVisible()
+    # Once only the forceable one stands (the engine's next preflight), it's offered.
+    send({"event": "preflight", "data": {"problems": [offline]}})
+    assert bar.anyway.isVisible()
+
+
+def test_problems_alone_offer_no_anyway(rig):
+    # Without a refusal there's nothing to go live anyway past: the hold goes live.
+    bar, _e, send, *_ = rig
+    send({"event": "preflight", "data": {"problems": [{"severity": "fatal", "area": "source"}]}})
+    assert bar.problems.isVisible()
+    assert not bar.anyway.isVisible()
 
 
 def test_another_failure_says_what_went_wrong(qtbot, rig):
