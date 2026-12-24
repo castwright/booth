@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.22](https://github.com/castwright/booth/compare/v0.1.21...v0.1.22) (2026-12-24)
+
+
+### Features
+
+* **mixer:** turn a lost mic's strip red and show a banner until it's back ([0ac5384](https://github.com/castwright/booth/commit/0ac53843b48ff8ff9d57124f49c524b3a9d8e4f5))
+* **mixer:** turn a lost mic's strip red and show a banner until it's back ([f906d23](https://github.com/castwright/booth/commit/f906d23b57750dd798c8242fd1074736c3431fab))
+
 ## [0.1.21](https://github.com/castwright/booth/compare/v0.1.20...v0.1.21) (2026-12-23)
 
 
