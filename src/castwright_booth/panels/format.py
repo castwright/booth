@@ -216,3 +216,10 @@ def hype_progress(event: dict[str, Any]) -> str:
     if a.get("ended") or not a.get("goal") or not a.get("level"):
         return f"{total} points in all"
     return f"{total} of {a['goal']:,} points for level {a['level'] + 1}"
+
+
+def lost_of(strip: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A strip's ``lost`` (castwright/castwright#611), when its mic is gone; ``None`` while
+    it's there, or on an engine from before the field."""
+    lost = (strip or {}).get("lost")
+    return lost if isinstance(lost, dict) else None

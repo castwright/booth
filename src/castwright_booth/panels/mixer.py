@@ -40,7 +40,7 @@ from PySide6.QtWidgets import (
 
 from ..engine import is_unknown_method
 from .base import PanelWidget, color, muted_label, restyle
-from .format import db_to_pct, vol_db
+from .format import db_to_pct, lost_of, vol_db
 from .mixer_buses import (
     GUEST,
     BusRow,
@@ -225,6 +225,13 @@ class Strip(QFrame):
         self.gate_state = QLabel()
         self.gate_state.setObjectName("gate-state")
         self.gate_state.setVisible(False)
+        #: Its mic is gone (castwright/castwright#611): the strip turns red and says why.
+        self.lost = QLabel()
+        self.lost.setObjectName("mic-lost")
+        self.lost.setWordWrap(True)
+        self.lost.setVisible(False)
+        restyle(self.lost, "danger")
+        self.is_lost = False
         self.warning = QLabel()
         self.warning.setObjectName("filters-dropped")
         self.warning.setWordWrap(True)
@@ -236,28 +243,29 @@ class Strip(QFrame):
         grid.setVerticalSpacing(5)
         grid.addWidget(self.name, 0, 0)
         grid.addWidget(self.mute, 0, 1)
+        grid.addWidget(self.lost, 1, 0, 1, 2)
         level = QHBoxLayout()
         level.setSpacing(8)
         level.addWidget(self.meter, 1)
         level.addWidget(self.gate_state)
-        grid.addLayout(level, 1, 0, 1, 2)
+        grid.addLayout(level, 2, 0, 1, 2)
         vol = QHBoxLayout()
         vol.setSpacing(10)
         vol.addWidget(self.fader, 1)
         vol.addWidget(self.db)
-        grid.addLayout(vol, 2, 0, 1, 2)
+        grid.addLayout(vol, 3, 0, 1, 2)
         tools = QHBoxLayout()
         tools.setSpacing(6)
         for w in (self.monitor, self.filters, self.ducking):
             tools.addWidget(w)
         tools.addStretch(1)
-        grid.addLayout(tools, 3, 0, 1, 2)
+        grid.addLayout(tools, 4, 0, 1, 2)
         duck = QHBoxLayout()
         duck.setSpacing(10)
         duck.addWidget(self.duck_on)
         duck.addWidget(self.ducked, 1)
-        grid.addLayout(duck, 4, 0, 1, 2)
-        grid.addWidget(self.warning, 5, 0, 1, 2)
+        grid.addLayout(duck, 5, 0, 1, 2)
+        grid.addWidget(self.warning, 6, 0, 1, 2)
         grid.setColumnStretch(0, 1)
 
     def show_strip(self, s: dict[str, Any], name: str) -> None:
@@ -305,6 +313,18 @@ class Strip(QFrame):
         self.duck_on.setAccessibleName(f"{name} ducking on")
         restyle(self.ducking, "accent" if d else None)
         self.show_ducked(num(s.get("ducked_db")))
+        self.show_lost(lost_of(s), name)
+
+    def show_lost(self, lost: dict[str, Any] | None, name: str) -> None:
+        """Red with the reason while its mic is gone; back to normal once it's there."""
+        self.is_lost = lost is not None
+        why = str((lost or {}).get("reason") or "its input is gone")
+        self.lost.setText(f"Mic lost: {why}" if lost else "")
+        self.lost.setVisible(self.is_lost)
+        self.setAccessibleDescription(f"{name} mic lost: {why}" if lost else "")
+        side = 8 if lost else 0
+        self.layout().setContentsMargins(side, 6, side, 6)
+        restyle(self, "lost" if lost else None)
 
     def show_ducked(self, ducked: float | None) -> None:
         """How far ducking has the strip down right now, in dB."""
