@@ -688,6 +688,10 @@ class Engine(QObject):
             for strip in (s["audio"] or {}).get("strips", []):
                 if strip.get("source") == d.get("source"):
                     strip.update(d)
+                    # One that carries `input` is the whole strip, and the engine leaves
+                    # `lost` out once the mic's back (castwright/castwright#611).
+                    if "input" in d and "lost" not in d:
+                        strip.pop("lost", None)
             self.changed.emit("audio")
         elif event in ("audio.monitor", "audio.guest", "audio.program"):
             # The headphones, the guest send or Program's master section changed.
