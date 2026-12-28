@@ -1359,6 +1359,22 @@ class Engine(QObject):
             self._take_upload_job(d["job"])
         elif "progress" in d:
             self._take_upload_progress(d.get("id"), d["progress"])
+        elif "removed" in d:
+            self._drop_upload_job(d["removed"])
+
+    def _drop_upload_job(self, job_id: Any) -> None:
+        """A job ``uploads.queue`` replaced (castwright/castwright#884): its row goes."""
+        up = self.state["uploads"]
+        if up is None or not up.get("available"):
+            return
+        jobs = up["jobs"]
+        kept = [j for j in jobs if j.get("id") != job_id]
+        if len(kept) == len(jobs):
+            return
+        up["jobs"] = kept
+        if up.get("running") == job_id:
+            up["running"] = None
+        self.changed.emit("uploads")
 
     def _upload_call(
         self, method: str, params: dict[str, Any], ok: Ok | None, err: Err | None

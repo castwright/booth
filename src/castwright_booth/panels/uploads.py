@@ -5,8 +5,10 @@ Each row has the stream (its date and the title it goes up with), the destinatio
 the ``[[upload]]`` id and its privacy), and where the job stands: queued, waiting (for the
 recording to stop, for YouTube's quota, or to try again), paused while live, preparing the
 file, uploading with a percentage, speed and time left, done with **Open** for the uploaded
-item, failed with the engine's reason, or cancelled. **Retry** puts a failed or cancelled job
-back in line; **Cancel** stops one that hasn't ended. **Upload an earlier stream…** queues an
+item, failed with the engine's reason, or cancelled. The engine's note, when it has one, shows
+under the row: it's how you find out a recording went up whole because its timing was missing.
+**Retry** puts a failed or cancelled job back in line; **Cancel** stops one that hasn't ended,
+or sets a failed one aside. **Upload an earlier stream…** queues an
 ended stream again by hand, to every enabled destination or one picked.
 
 The list comes from ``uploads.list`` on connect; each ``upload`` event carries a whole job on
@@ -55,8 +57,9 @@ LOOK_COLORS = {
     "paused": ("warning", "warning-soft"),
     "failed": ("danger", "danger-soft"),
 }
-#: The states Cancel goes with, and the ones Retry does.
-CANCELLABLE = ("queued", "preparing", "uploading")
+#: The states Cancel goes with, and the ones Retry does. A failed job can be cancelled too
+#: (castwright/castwright#884), so it stops being offered for a retry by hand.
+CANCELLABLE = ("queued", "preparing", "uploading", "failed")
 RETRYABLE = ("failed", "cancelled")
 
 NO_ENGINE = "Not connected."
@@ -212,6 +215,16 @@ def detail_text(job: dict[str, Any]) -> str:
     return ""
 
 
+def note_text(job: dict[str, Any]) -> str:
+    """The engine's note on the job (castwright/castwright#884), e.g. that the recording had
+    no timing, so it went up whole instead of trimmed to the stream."""
+    note = job.get("note")
+    if not isinstance(note, str) or not note.strip():
+        return ""
+    note = note.strip()
+    return note[0].upper() + note[1:] + ("" if note.endswith(".") else ".")
+
+
 def uploaded_url(job: dict[str, Any]) -> str | None:
     """Where the uploaded item is: the engine's link, or YouTube's from the video id."""
     up = job.get("uploaded")
@@ -292,7 +305,7 @@ class UploadRow(QWidget):
         self.retry.clicked.connect(lambda: self._send("retry"))
         self.cancel = QPushButton("Cancel")
         self.cancel.setObjectName(f"upload-{job_id}-cancel")
-        self.cancel.setToolTip("Stop this upload")
+        self.cancel.setToolTip("Stop this upload, or set a failed one aside")
         self.cancel.clicked.connect(lambda: self._send("cancel"))
         self.stream = muted_label()
         self.stream.setObjectName(f"upload-{job_id}-stream")
@@ -308,6 +321,11 @@ class UploadRow(QWidget):
         self.detail = QLabel()
         self.detail.setObjectName(f"upload-{job_id}-detail")
         self.detail.setWordWrap(True)
+        self.note = QLabel()
+        self.note.setObjectName(f"upload-{job_id}-note")
+        self.note.setWordWrap(True)
+        self.note.setProperty("cwRole", "warning")
+        self.note.hide()
         self.problem = QLabel()
         self.problem.setObjectName(f"upload-{job_id}-problem")
         self.problem.setWordWrap(True)
@@ -331,6 +349,7 @@ class UploadRow(QWidget):
         col.addWidget(self.bar)
         col.addWidget(self.numbers)
         col.addWidget(self.detail)
+        col.addWidget(self.note)
         col.addWidget(self.problem)
 
     @property
@@ -355,6 +374,9 @@ class UploadRow(QWidget):
         self.detail.setText(detail)
         self.detail.setVisible(bool(detail))
         restyle(self.detail, "danger" if self.state == "failed" else "muted")
+        note = note_text(job)
+        self.note.setText(note)
+        self.note.setVisible(bool(note))
         self._render_controls()
 
     def _render_controls(self) -> None:
