@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.26](https://github.com/castwright/booth/compare/v0.1.25...v0.1.26) (2026-12-28)
+
+
+### Features
+
+* **uploads:** add an Uploads dock for the engine's recording uploads ([da1c2e9](https://github.com/castwright/booth/commit/da1c2e971a80a652d61b4f8249170318450b562b))
+* **uploads:** add an Uploads dock for the engine's recording uploads ([e294f66](https://github.com/castwright/booth/commit/e294f6627a622e2902887d793e44a5f2a91ec978))
+
 ## [0.1.25](https://github.com/castwright/booth/compare/v0.1.24...v0.1.25) (2026-12-28)
 
 
