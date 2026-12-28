@@ -141,6 +141,15 @@ def empty_state() -> dict[str, Any]:
         "radios": None,
         # Why `GET /radio` last failed, other than a 404 (None when it didn't).
         "radios_why": None,
+        # Uploads of the local recording (castwright/castwright#858): `uploads.list`'s payload
+        # (`jobs` newest first, `running`, `live`, `destinations`, `problems`) plus
+        # `available`, kept up to date from every `upload` event. None until the engine
+        # answers. An engine that can't upload (no uploader, or too old: "no method") gets
+        # `available: False` and empty lists. A job that's uploading gets `progress_at` (this
+        # booth's wall clock at its last progress) and `rate` (bytes a second, smoothed).
+        "uploads": None,
+        # Why `uploads.list` last failed, other than the engine not having uploads.
+        "uploads_why": None,
         # Twitch ad breaks (castwright/castwright#870): `ads.get`'s payload (`live`,
         # `in_break`, `break_ends_at`, `next_break_at`, `snoozes_left`, `scopes_ok`, …), from
         # the connect and every `ads` event. None for an engine without them.
@@ -302,9 +311,10 @@ class Engine(QObject):
     followers), ``alerts`` (the alert queue), ``goals`` (the goals and their progress),
     ``polls`` (the poll and its counts), ``predictions`` (the prediction and its totals),
     ``marker`` (the last stream marker), ``ads`` (Twitch's ad breaks), ``radio`` (the radio
-    outputs), ``active_theme`` (the theme overlays wear on stream), ``tokens`` (the extra API
-    tokens), ``chat`` (the chat stream came or went; its lines come on :attr:`chat`),
-    ``providers`` (who provides what) or ``plugins`` (the plugins and their states).
+    outputs), ``uploads`` (the recording uploads and their progress), ``active_theme`` (the
+    theme overlays wear on stream), ``tokens`` (the extra API tokens), ``chat`` (the chat
+    stream came or went; its lines come on :attr:`chat`), ``providers`` (who provides what)
+    or ``plugins`` (the plugins and their states).
     """
 
     changed = Signal(str)
@@ -687,6 +697,10 @@ class Engine(QObject):
             s["radios"] = None
             s["radios_why"] = None
             self.fetch_radios()
+            # Nor are uploads, and another engine may have other ones.
+            s["uploads"] = None
+            s["uploads_why"] = None
+            self.fetch_uploads()
             # Not in `hello`: ask. An engine from before ad breaks says "no method".
             self.state["ads"] = None
             self.fetch_ads()
@@ -811,6 +825,8 @@ class Engine(QObject):
             self._take_treats(d)
         elif event == "radio":
             self._take_radio(d)
+        elif event == "upload":
+            self._take_upload_event(d)
         elif event == "ads":
             self._take_ads(d)
         elif event == "stream.totals":
@@ -1233,6 +1249,159 @@ class Engine(QObject):
         """``POST /radio/{id}/metadata {"song"}``: answers once the server took it, 409 when it
         refused (or isn't there to ask)."""
         self._radio_call("POST", radio_id, "metadata", {"song": song}, ok, err)
+
+    # ---- uploads (castwright/castwright#858) ----
+    #
+    # Over the socket. The `upload` event carries a whole job when one is made or changes
+    # state, and `{id, progress}` at most once a second while one uploads.
+
+    def _no_uploads(self, why: Any) -> bool:
+        """Whether ``why`` says this engine can't upload: too old ("no method"), or built or
+        run without an uploader (404 "no uploads")."""
+        return is_unknown_method(str(why)) or getattr(why, "code", None) == 404
+
+    def fetch_uploads(self) -> None:
+        """``uploads.list``: the jobs and the configured destinations."""
+
+        def took(r: Any) -> None:
+            if not isinstance(r, dict):
+                r = {}
+            old = {j.get("id"): j for j in (self.state["uploads"] or {}).get("jobs", [])}
+            jobs = []
+            for j in r.get("jobs") or []:
+                if isinstance(j, dict) and "id" in j:
+                    was = old.get(j["id"], {})
+                    jobs.append({**j, **{k: was[k] for k in ("progress_at", "rate") if k in was}})
+            self.state["uploads"] = {
+                "available": True,
+                "jobs": jobs,
+                "running": r.get("running"),
+                "live": bool(r.get("live")),
+                "destinations": [
+                    d for d in r.get("destinations") or [] if isinstance(d, dict) and "id" in d
+                ],
+                "problems": [str(p) for p in r.get("problems") or []],
+            }
+            self.state["uploads_why"] = None
+            self.changed.emit("uploads")
+
+        def failed(why: Any) -> None:
+            if self._no_uploads(why):
+                self.state["uploads"] = {
+                    "available": False,
+                    "jobs": [],
+                    "running": None,
+                    "live": False,
+                    "destinations": [],
+                    "problems": [],
+                }
+                self.state["uploads_why"] = None
+            else:
+                self.state["uploads_why"] = str(why)
+            self.changed.emit("uploads")
+
+        self.call("uploads.list", ok=took, err=failed)
+
+    def _take_upload_job(self, job: Any) -> None:
+        """One whole job, from an event or a reply: it replaces the one with its id (keeping
+        this booth's speed reading), or goes on top as the newest."""
+        if not isinstance(job, dict) or "id" not in job:
+            return
+        up = self.state["uploads"]
+        if up is None or not up.get("available"):
+            # An event before the list came: the list will have it.
+            return
+        jobs = up["jobs"]
+        for i, j in enumerate(jobs):
+            if j.get("id") == job["id"]:
+                keep = {k: j[k] for k in ("progress_at", "rate") if k in j}
+                if job.get("state") != "uploading":
+                    keep = {}
+                jobs[i] = {**job, **keep}
+                break
+        else:
+            jobs.insert(0, dict(job))
+        if job.get("state") in ("preparing", "uploading"):
+            up["running"] = job["id"]
+        elif up.get("running") == job["id"]:
+            up["running"] = None
+        self.changed.emit("uploads")
+
+    def _take_upload_progress(self, job_id: Any, progress: Any) -> None:
+        if not isinstance(progress, dict):
+            return
+        sent, total = progress.get("sent"), progress.get("total")
+        if not isinstance(sent, int) or not isinstance(total, int):
+            return
+        for j in (self.state["uploads"] or {}).get("jobs", []):
+            if j.get("id") != job_id:
+                continue
+            now = self.now()
+            then = j.get("progress_at")
+            before = (j.get("progress") or {}).get("sent")
+            if isinstance(then, (int, float)) and isinstance(before, int) and now > then:
+                if sent >= before:
+                    seen = (sent - before) / (now - then)
+                    rate = j.get("rate")
+                    j["rate"] = seen if rate is None else rate * 0.5 + seen * 0.5
+                else:
+                    # It started over (a site that can't resume): read the speed afresh.
+                    j.pop("rate", None)
+            j["progress"] = {"sent": sent, "total": total}
+            j["progress_at"] = now
+            self.changed.emit("uploads")
+            return
+
+    def _take_upload_event(self, d: Any) -> None:
+        if not isinstance(d, dict):
+            return
+        if "job" in d:
+            self._take_upload_job(d["job"])
+        elif "progress" in d:
+            self._take_upload_progress(d.get("id"), d["progress"])
+
+    def _upload_call(
+        self, method: str, params: dict[str, Any], ok: Ok | None, err: Err | None
+    ) -> None:
+        def done(r: Any) -> None:
+            if isinstance(r, dict):
+                self._take_upload_job(r.get("job"))
+            if ok:
+                ok(r)
+
+        self.call(method, params, ok=done, err=err)
+
+    def retry_upload(self, job_id: int, ok: Ok | None = None, err: Err | None = None) -> None:
+        """``uploads.retry``: a failed or cancelled job goes back in line. 409 for one that's
+        done."""
+        self._upload_call("uploads.retry", {"id": job_id}, ok, err)
+
+    def cancel_upload(self, job_id: int, ok: Ok | None = None, err: Err | None = None) -> None:
+        """``uploads.cancel``: a queued job is cancelled at once; a running one stops and comes
+        back cancelled in an ``upload`` event. 409 for one that has ended."""
+        self._upload_call("uploads.cancel", {"id": job_id}, ok, err)
+
+    def queue_upload(
+        self,
+        stream: int | None = None,
+        destination: str | None = None,
+        ok: Ok | None = None,
+        err: Err | None = None,
+    ) -> None:
+        """``uploads.queue``: an ended stream (the newest without ``stream``) to every enabled
+        destination, or the one named. Answers ``{queued, skipped}``; the new jobs come in
+        ``upload`` events."""
+        params: dict[str, Any] = {}
+        if stream is not None:
+            params["stream"] = stream
+        if destination is not None:
+            params["destination"] = destination
+        self.call("uploads.queue", params, ok=ok, err=err)
+
+    def list_recaps(self, ok: Ok, err: Err | None = None) -> None:
+        """``recaps.list``: the streams with a saved recap, newest first (the live one on top,
+        marked ``live``). For picking a stream to upload; not kept in the state."""
+        self.call("recaps.list", ok=ok, err=err)
 
     # ---- stream markers (castwright/castwright#687) ----
 
