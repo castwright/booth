@@ -154,6 +154,10 @@ def empty_state() -> dict[str, Any]:
         # `in_break`, `break_ends_at`, `next_break_at`, `snoozes_left`, `scopes_ok`, …), from
         # the connect and every `ads` event. None for an engine without them.
         "ads": None,
+        # The End stream sequence (castwright/castwright#878): `end-stream.get`'s payload
+        # (`configured`, `steps`, `run`), from `hello` or the connect, then every
+        # `end_stream` event. None for an engine without it.
+        "end_stream": None,
     }
 
 
@@ -704,6 +708,14 @@ class Engine(QObject):
             # Not in `hello`: ask. An engine from before ad breaks says "no method".
             self.state["ads"] = None
             self.fetch_ads()
+            # In the admin `hello` since castwright/castwright#882; an older engine leaves it
+            # out, so ask, and it says "no method".
+            self.state["end_stream"] = None
+            hs = d.get("end_stream")
+            if isinstance(hs, dict) and isinstance(hs.get("configured"), bool):
+                self._take_end_stream(hs, emit=False)
+            else:
+                self.fetch_end_stream()
             self.changed.emit("all")
         elif event == "program.scene":
             if s["program"] is not None:
@@ -829,6 +841,8 @@ class Engine(QObject):
             self._take_upload_event(d)
         elif event == "ads":
             self._take_ads(d)
+        elif event == "end_stream":
+            self._take_end_stream(d)
         elif event == "stream.totals":
             if self._take_totals(d):
                 # Whatever of the new stream came before this, in case it came first.
@@ -1481,6 +1495,56 @@ class Engine(QObject):
                 ok(r)
 
         self.call("ads.snooze", {}, ok=done, err=err)
+
+    # ---- End stream (castwright/castwright#878) ----
+
+    def _take_end_stream(self, d: Any, emit: bool = True) -> None:
+        """The End stream state, whole. Anything that isn't one leaves an engine without it."""
+        good = isinstance(d, dict) and isinstance(d.get("configured"), bool)
+        self.state["end_stream"] = d if good else None
+        if emit:
+            self.changed.emit("end_stream")
+
+    def fetch_end_stream(self) -> None:
+        """``end-stream.get``. An older engine answers "no method": ``end_stream`` stays None."""
+        self.call(
+            "end-stream.get", ok=self._take_end_stream, err=lambda _w: self._take_end_stream(None)
+        )
+
+    def end_stream_configured(self) -> bool:
+        """Whether End stream runs a configured sequence here, rather than just stopping."""
+        es = self.state["end_stream"]
+        return isinstance(es, dict) and es.get("configured") is True
+
+    def end_stream_run(self) -> dict[str, Any] | None:
+        """The sequence's last run, running or over; None when there's been none."""
+        es = self.state["end_stream"]
+        run = es.get("run") if isinstance(es, dict) else None
+        return run if isinstance(run, dict) else None
+
+    def end_stream_running(self) -> bool:
+        run = self.end_stream_run()
+        return run is not None and run.get("state") == "running"
+
+    def end_stream(
+        self,
+        action: str,
+        params: dict[str, Any] | None = None,
+        ok: Ok | None = None,
+        err: Err | None = None,
+    ) -> None:
+        """``end-stream.<action>``: ``start``, ``skip``, ``cancel``, ``raid {target}`` or
+        ``raid-skip``. Each answers with the whole state; 409 when it doesn't fit (one running
+        already, nothing to end, a step mid-call, not asking for a raid target), 400 for a
+        raid target that isn't a Twitch login."""
+
+        def done(r: Any) -> None:
+            if isinstance(r, dict):
+                self._take_end_stream(r)
+            if ok:
+                ok(r)
+
+        self.call(f"end-stream.{action}", params or {}, ok=done, err=err)
 
     # ---- treats (booth#93) ----
 

@@ -5,6 +5,11 @@ refuses to go live, its preflight problems are listed under the bar in its own p
 with a "Go live anyway" when going live anyway would get past them: an offline source, but not
 a missing stream key or an unreachable destination. Mirrors the Tauri desk's ``main.ts``.
 
+Ending runs the End stream sequence when the engine has one configured — outro, credits, a
+raid, then the outputs and the recording stop — and shows it under the bar while it runs
+(:mod:`.end_stream`). Without one, or on an engine from before it, ending just stops, as it
+always has. Holding again while the sequence runs ends the stream at once.
+
 While live, it also has the stream marker and says when YouTube viewers are on the waiting
 screen (:mod:`.live_tools`). While recording, it pauses and resumes the recording
 (:mod:`.recording`).
@@ -28,7 +33,8 @@ from PySide6.QtWidgets import (
 )
 
 from .ads import AdBreakBanner
-from .engine import OPEN, UNAUTHORIZED, Engine
+from .end_stream import EndStreamBanner
+from .engine import OPEN, UNAUTHORIZED, Engine, is_unknown_method
 from .live_tools import MarkerControls, YouTubeWaiting
 from .mic_lost import MicLostBanner
 from .muted_talking import MutedTalkingBanner
@@ -153,6 +159,7 @@ class TopBar(QWidget):
         self.muted_talking = MutedTalkingBanner()
         self.ads = AdBreakBanner()
         self.record = RecordPause()
+        self.end_stream = EndStreamBanner()
 
         bar = QHBoxLayout()
         bar.setContentsMargins(8, 4, 8, 4)
@@ -182,6 +189,7 @@ class TopBar(QWidget):
         outer.addWidget(self.marker.result)
         self.record.result.setContentsMargins(12, 0, 12, 4)
         outer.addWidget(self.record.result)
+        outer.addWidget(self.end_stream)
         outer.addWidget(self.mic_lost)
         outer.addWidget(self.muted_talking)
         outer.addWidget(self.ads)
@@ -213,6 +221,7 @@ class TopBar(QWidget):
         self.muted_talking.set_engine(engine)
         self.ads.set_engine(engine)
         self.record.set_engine(engine)
+        self.end_stream.set_engine(engine)
         self.render_all()
 
     def _on_change(self, change: str) -> None:
@@ -224,9 +233,10 @@ class TopBar(QWidget):
         self.muted_talking.on_change(change)
         self.ads.on_change(change)
         self.record.on_change(change)
+        self.end_stream.on_change(change)
         if change == "all":
             self.check_preflight()
-        if change in ("all", "live", "phase"):
+        if change in ("all", "live", "phase", "end_stream"):
             self.render_live()
         if change in ("all", "phase"):
             self.render_conn()
@@ -299,6 +309,10 @@ class TopBar(QWidget):
         live = e.state["live"] if e else None
         self.hold.setEnabled(bool(live) and bool(e and e.is_open) and not self.busy)
         on = bool(live and live.get("live"))
+        ending = bool(e and e.end_stream_running())
+        if ending and not on:
+            # The outputs are down and the rest of the sequence runs: not a time to go live.
+            self.hold.setEnabled(False)
         self.hold.setProperty("on", on)
         self.hold.style().unpolish(self.hold)
         self.hold.style().polish(self.hold)
@@ -310,8 +324,11 @@ class TopBar(QWidget):
                 self.hold.setText("No outputs to go live on")
             elif on:
                 since = live.get("since_unix") or time.time()
-                self.hold.setText(f"LIVE {clock(time.time() - since)}\nhold to end")
+                then = "hold to end now" if ending else "hold to end"
+                self.hold.setText(f"LIVE {clock(time.time() - since)}\n{then}")
                 self.anyway.hide()
+            elif ending:
+                self.hold.setText("Ending…")
             else:
                 self.hold.setText("Hold to go live")
         self.render_preflight()
@@ -353,8 +370,50 @@ class TopBar(QWidget):
 
     def _held(self) -> None:
         e = self.engine
-        if e and not self.busy:
-            self.set_live(not (e.state["live"] or {}).get("live"), False)
+        if not e or self.busy:
+            return
+        if not (e.state["live"] or {}).get("live"):
+            self.set_live(True, False)
+        elif e.end_stream_running():
+            self.end_now()
+        elif e.end_stream_configured():
+            self.start_end_stream()
+        else:
+            self.set_live(False, False)
+
+    def start_end_stream(self) -> None:
+        """``end-stream.start``: runs the configured sequence. An engine that turns out not to
+        have it ("no method") just stops, as before."""
+        e = self.engine
+        if not e:
+            return
+        self.busy = True
+        self.hold.setText("Ending…")
+        self.hold.setEnabled(False)
+        self._show_error("")
+
+        def ok(_r: Any) -> None:
+            self.busy = False
+            self.render_live()
+
+        def failed(why: str) -> None:
+            self.busy = False
+            if is_unknown_method(why):
+                e.state["end_stream"] = None
+                self.set_live(False, False)
+                return
+            self._show_error(f"Couldn't end: {why}")
+            self.render_live()
+
+        e.end_stream("start", ok=ok, err=failed)
+
+    def end_now(self) -> None:
+        """Holding to end while the sequence runs: cancel it and stop now, the plain way."""
+        e = self.engine
+        if not e:
+            return
+        e.end_stream("cancel")
+        self.set_live(False, False)
 
     def set_live(self, going_live: bool, force: bool) -> None:
         e = self.engine
