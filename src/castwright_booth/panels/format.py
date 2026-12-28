@@ -223,3 +223,10 @@ def lost_of(strip: dict[str, Any] | None) -> dict[str, Any] | None:
     it's there, or on an engine from before the field."""
     lost = (strip or {}).get("lost")
     return lost if isinstance(lost, dict) else None
+
+
+def muted_talking_of(strip: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A strip's ``muted_talking`` (castwright/castwright#874), while it's muted and someone's
+    talking into it; ``None`` otherwise, or on an engine from before the field."""
+    talking = (strip or {}).get("muted_talking")
+    return talking if isinstance(talking, dict) else None

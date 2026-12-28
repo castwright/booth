@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 from .engine import OPEN, UNAUTHORIZED, Engine
 from .live_tools import MarkerControls, YouTubeWaiting
 from .mic_lost import MicLostBanner
+from .muted_talking import MutedTalkingBanner
 from .recording import RecordPause
 
 HOLD_MS = 1200
@@ -148,6 +149,7 @@ class TopBar(QWidget):
         self.marker = MarkerControls()
         self.youtube = YouTubeWaiting()
         self.mic_lost = MicLostBanner()
+        self.muted_talking = MutedTalkingBanner()
         self.record = RecordPause()
 
         bar = QHBoxLayout()
@@ -179,6 +181,7 @@ class TopBar(QWidget):
         self.record.result.setContentsMargins(12, 0, 12, 4)
         outer.addWidget(self.record.result)
         outer.addWidget(self.mic_lost)
+        outer.addWidget(self.muted_talking)
         outer.addWidget(self.youtube)
         outer.addWidget(self.problems)
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
@@ -204,6 +207,7 @@ class TopBar(QWidget):
         self.marker.set_engine(engine)
         self.youtube.set_engine(engine)
         self.mic_lost.set_engine(engine)
+        self.muted_talking.set_engine(engine)
         self.record.set_engine(engine)
         self.render_all()
 
@@ -213,6 +217,7 @@ class TopBar(QWidget):
         self.marker.on_change(change)
         self.youtube.on_change(change)
         self.mic_lost.on_change(change)
+        self.muted_talking.on_change(change)
         self.record.on_change(change)
         if change == "all":
             self.check_preflight()
