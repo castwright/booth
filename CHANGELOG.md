@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.27](https://github.com/castwright/booth/compare/v0.1.26...v0.1.27) (2026-12-28)
+
+
+### Bug Fixes
+
+* **uploads:** drop replaced jobs, cancel failed ones and show the engine's note ([090aaff](https://github.com/castwright/booth/commit/090aaff948e11cb73f9aebf70a7c5c0e518c40c4))
+* **uploads:** drop replaced jobs, cancel failed ones and show the engine's note ([49f9144](https://github.com/castwright/booth/commit/49f9144870a2a0ea33a4db410c1ee5ec2cf90f35))
+
 ## [0.1.26](https://github.com/castwright/booth/compare/v0.1.25...v0.1.26) (2026-12-28)
 
 
