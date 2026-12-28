@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.23](https://github.com/castwright/booth/compare/v0.1.22...v0.1.23) (2026-12-28)
+
+
+### Features
+
+* **mixer:** set up a guest send from the booth ([#112](https://github.com/castwright/booth/issues/112)) ([4509ad4](https://github.com/castwright/booth/commit/4509ad456ca8fd798a94ada1e931928ff32b612a))
+
 ## [0.1.22](https://github.com/castwright/booth/compare/v0.1.21...v0.1.22) (2026-12-24)
 
 
