@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.25](https://github.com/castwright/booth/compare/v0.1.24...v0.1.25) (2026-12-28)
+
+
+### Features
+
+* **ads:** show Twitch ad breaks in a banner with a countdown, the next break and snooze ([a7d3a5a](https://github.com/castwright/booth/commit/a7d3a5a3a74f001af0fa39a84fb3a61cac7e2be1))
+* **audio:** show a Mic muted: you're talking banner with an Unmute button ([c116d16](https://github.com/castwright/booth/commit/c116d16bf14696b13ceb5157466db912721cec8a))
+
 ## [0.1.24](https://github.com/castwright/booth/compare/v0.1.23...v0.1.24) (2026-12-28)
 
 
