@@ -35,10 +35,16 @@ STATE_COLORS = {
 class Pill(QWidget):
     """A unit's state, as a small rounded label with a dot."""
 
+    #: State → the pill's words, and → its (text, fill) theme colours.
+    words: dict[str, str] = STATE_WORDS
+    colors: dict[str, tuple[str, str]] = STATE_COLORS
+    #: The words with no state.
+    blank = "off air"
+
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.state: str | None = None
-        self.text = "off air"
+        self.text = self.blank
         f = QFont(self.font())
         f.setPointSizeF(max(7.0, f.pointSizeF() * 0.85))
         f.setBold(True)
@@ -46,7 +52,7 @@ class Pill(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
 
     def set_state(self, state: str | None) -> None:
-        text = STATE_WORDS.get(state, state) if state else "off air"
+        text = self.words.get(state, state) if state else self.blank
         if (state, text) != (self.state, self.text):
             self.state, self.text = state, text
             self.setAccessibleName(text)
@@ -61,7 +67,7 @@ class Pill(QWidget):
     def paintEvent(self, event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        fg_key, bg_key = STATE_COLORS.get(self.state or "", ("muted", None))
+        fg_key, bg_key = self.colors.get(self.state or "", ("muted", None))
         fg = color(fg_key)
         r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         radius = min(current_theme().radius_control, r.height() / 2)

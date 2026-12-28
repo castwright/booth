@@ -30,6 +30,7 @@ from .engine import Engine
 from .layouts import LAYOUT_VERSION, LayoutSync
 from .local_engine import this_machines_engine
 from .panels import PanelWidget, TotalsPanel, make_panel
+from .panels.radio import has_radios
 from .plugins import PluginManager, plugin_dock_id, plugin_docks, resolve_plugin_url
 from .preview import PreviewPanel
 from .themes_ui import BoothThemes, ThemeDialog
@@ -41,6 +42,9 @@ Area = Qt.DockWidgetArea
 #: How long URL docks wait for the engine's layout before loading anyway (an engine that
 #: never answers shouldn't keep a chat dock blank).
 DOCK_HOLD_MS = 10_000
+#: Set while the booth itself has the Radio dock hidden (an engine with no radios), so it
+#: comes back when an engine with radios connects, and a Radio dock the user closed doesn't.
+RADIO_HIDDEN = "docks/radio-hidden-by-booth"
 
 
 @dataclass(frozen=True)
@@ -68,6 +72,7 @@ PANELS = (
     Panel("treats", "Treats", "castwright/booth#93"),
     Panel("accounts", "Accounts", "castwright/booth#43"),
     Panel("chat", "Chat", "castwright/booth#29"),
+    Panel("radio", "Radio", "castwright/castwright#857"),
 )
 
 
@@ -108,6 +113,8 @@ class MainWindow(QMainWindow):
         self.local = SettingsStore(self.settings)
         self.themes = themes
         self.engine: Engine | None = None
+        # While the window shows or hides a dock itself: that isn't the user moving things.
+        self._quiet = False
         # Booth → Plugins… and API tokens… (booth#30, booth#72), made the first time it's
         # asked for.
         self.plugin_manager: PluginManager | None = None
@@ -232,6 +239,7 @@ class MainWindow(QMainWindow):
         self.tabifyDockWidget(d["destinations"], d["treats"])
         self.tabifyDockWidget(d["destinations"], d["accounts"])
         self.tabifyDockWidget(d["destinations"], d["chat"])
+        self.tabifyDockWidget(d["destinations"], d["radio"])
         for dock in d.values():
             dock.show()
         d["preview"].raise_()
@@ -249,6 +257,27 @@ class MainWindow(QMainWindow):
             [int(h * 0.28), int(h * 0.36), int(h * 0.36)],
             Qt.Orientation.Vertical,
         )
+        self.fit_radio_dock()
+
+    def fit_radio_dock(self) -> None:
+        """Hides the Radio dock, and its Docks menu entry, for an engine with no radio outputs
+        (or one from before them). It comes back for one that has some, if this did the
+        hiding. Until the engine has answered, it stays as it is."""
+        has = has_radios(self.engine.state) if self.engine is not None else None
+        if has is None:
+            return
+        dock = self.docks["radio"]
+        dock.toggleViewAction().setVisible(has)
+        self._quiet = True
+        try:
+            if not has and not dock.isHidden():
+                dock.hide()
+                self.settings.setValue(RADIO_HIDDEN, True)
+            elif has and self.settings.value(RADIO_HIDDEN, False, type=bool):
+                self.settings.remove(RADIO_HIDDEN)
+                dock.show()
+        finally:
+            self._quiet = False
 
     # The Dock side of LayoutSync.
 
@@ -268,11 +297,12 @@ class MainWindow(QMainWindow):
             except UnicodeEncodeError:
                 raw = QByteArray()
             if not raw.isEmpty() and self.restoreState(raw, LAYOUT_VERSION):
+                self.fit_radio_dock()
                 return
         self.default_layout()
 
     def _layout_changed(self, *_args) -> None:
-        if self.sync is not None:
+        if self.sync is not None and not self._quiet:
             self.sync.changed()
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
@@ -452,6 +482,8 @@ class MainWindow(QMainWindow):
         if change in ("all", "plugins", "phase"):
             self._fill_plugin_docks()
             self.url_docks.plugins_changed()
+        if change == "radio":
+            self.fit_radio_dock()
         if s is None:
             return
         if self.themes is not None and change in ("all", "themes"):

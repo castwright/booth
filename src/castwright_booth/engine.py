@@ -134,6 +134,13 @@ def empty_state() -> dict[str, Any]:
         # `pools`, `thresholds`, `food_run_ms`, `now_ms`), from the connect and every
         # `treats.queue` event. None for an engine without the queue.
         "treats": None,
+        # Radio outputs (castwright/castwright#857): each `[[radio]]`'s status from `GET
+        # /radio`, kept up to date from every `radio` event. None until the engine answers;
+        # an empty list for one with no radios, or too old to have them (a 404). Each status
+        # gets `heard_at`: this booth's wall clock when it came, to count `uptime_s` on from.
+        "radios": None,
+        # Why `GET /radio` last failed, other than a 404 (None when it didn't).
+        "radios_why": None,
         # Twitch ad breaks (castwright/castwright#870): `ads.get`'s payload (`live`,
         # `in_break`, `break_ends_at`, `next_break_at`, `snoozes_left`, `scopes_ok`, …), from
         # the connect and every `ads` event. None for an engine without them.
@@ -294,10 +301,10 @@ class Engine(QObject):
     ``totals`` (the stream's totals and leaderboards), ``counts`` (viewers, subscribers and
     followers), ``alerts`` (the alert queue), ``goals`` (the goals and their progress),
     ``polls`` (the poll and its counts), ``predictions`` (the prediction and its totals),
-    ``marker`` (the last stream marker), ``ads`` (Twitch's ad breaks), ``active_theme`` (the
-    theme overlays wear on stream), ``tokens`` (the extra API tokens), ``chat`` (the chat
-    stream came or went; its lines come on :attr:`chat`), ``providers`` (who provides what) or
-    ``plugins`` (the plugins and their states).
+    ``marker`` (the last stream marker), ``ads`` (Twitch's ad breaks), ``radio`` (the radio
+    outputs), ``active_theme`` (the theme overlays wear on stream), ``tokens`` (the extra API
+    tokens), ``chat`` (the chat stream came or went; its lines come on :attr:`chat`),
+    ``providers`` (who provides what) or ``plugins`` (the plugins and their states).
     """
 
     changed = Signal(str)
@@ -522,7 +529,8 @@ class Engine(QObject):
         bearer: str | None = None,
     ) -> None:
         """One HTTP call to the engine with the token, JSON in and out. ``bearer`` sends another
-        token instead (the overlay picker checks the overlay token with it)."""
+        token instead (the overlay picker checks the overlay token with it). ``err`` gets a
+        :class:`CallError` whose ``code`` is the HTTP status, when the engine answered."""
         req = QNetworkRequest(QUrl(self.conn.http_url(path)))
         token = self.conn.token if bearer is None else bearer
         req.setRawHeader(b"Authorization", f"Bearer {token}".encode())
@@ -537,6 +545,7 @@ class Engine(QObject):
             raw = bytes(reply.readAll().data())
             failed = reply.error() != QNetworkReply.NetworkError.NoError
             text = reply.errorString()
+            status = reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
             reply.deleteLater()
             try:
                 value = json.loads(raw) if raw else None
@@ -547,7 +556,7 @@ class Engine(QObject):
                 if isinstance(message, dict):
                     message = message.get("message")
                 if err:
-                    err(str(message or text))
+                    err(CallError(message or text, status if isinstance(status, int) else None))
             elif ok:
                 ok(value)
 
@@ -674,6 +683,10 @@ class Engine(QObject):
             self.call("providers.get", ok=self._take_providers)
             self.call("plugins.list", ok=self._take_plugins)
             self.fetch_treats()
+            # Another engine may have other radios, or none: ask again.
+            s["radios"] = None
+            s["radios_why"] = None
+            self.fetch_radios()
             # Not in `hello`: ask. An engine from before ad breaks says "no method".
             self.state["ads"] = None
             self.fetch_ads()
@@ -790,6 +803,8 @@ class Engine(QObject):
             self._take_marker(d.get("marker"))
         elif event == "treats.queue":
             self._take_treats(d)
+        elif event == "radio":
+            self._take_radio(d)
         elif event == "ads":
             self._take_ads(d)
         elif event == "stream.totals":
@@ -1141,6 +1156,77 @@ class Engine(QObject):
     def cancel_prediction(self, ok: Ok | None = None, err: Err | None = None) -> None:
         """``predictions.cancel``: refunds every stake."""
         self._prediction_call("predictions.cancel", {}, ok, err)
+
+    # ---- radio outputs (castwright/castwright#857) ----
+    #
+    # Over HTTP: the engine has no socket methods for them. Its `radio` event carries one
+    # output's whole status on every change of state, listeners or Now Playing.
+
+    def fetch_radios(self) -> None:
+        """``GET /radio``: every radio output's status. A 404 is an engine with none (or one
+        from before them): ``radios`` becomes an empty list. Anything else leaves what's
+        there and says why in ``radios_why``."""
+
+        def took(r: Any) -> None:
+            radios = r.get("radios") if isinstance(r, dict) else None
+            now = self.now()
+            self.state["radios"] = [
+                {**x, "heard_at": now} for x in radios or [] if isinstance(x, dict) and "id" in x
+            ]
+            self.state["radios_why"] = None
+            self.changed.emit("radio")
+
+        def failed(why: str) -> None:
+            if getattr(why, "code", None) == 404 or str(why).lower() == "not found":
+                self.state["radios"] = []
+                self.state["radios_why"] = None
+            else:
+                self.state["radios_why"] = str(why)
+            self.changed.emit("radio")
+
+        self.http("GET", "/radio", ok=took, err=failed)
+
+    def _take_radio(self, status: Any) -> None:
+        """One output's status, from a ``radio`` event or a route's reply: it replaces the one
+        with its id, or joins the list."""
+        if not isinstance(status, dict) or "id" not in status:
+            return
+        status = {**status, "heard_at": self.now()}
+        radios = self.state["radios"] or []
+        for i, r in enumerate(radios):
+            if r.get("id") == status["id"]:
+                radios[i] = {**r, **status}
+                break
+        else:
+            radios.append(status)
+        self.state["radios"] = radios
+        self.changed.emit("radio")
+
+    def _radio_call(
+        self, verb: str, radio_id: str, what: str, body: Any, ok: Ok | None, err: Err | None
+    ) -> None:
+        def done(r: Any) -> None:
+            self._take_radio(r)
+            if ok:
+                ok(r)
+
+        self.http(verb, f"/radio/{quote(radio_id, safe='')}/{what}", body, ok=done, err=err)
+
+    def start_radio(self, radio_id: str, ok: Ok | None = None, err: Err | None = None) -> None:
+        """``POST /radio/{id}/start``: answers at once; connecting happens on the engine's own
+        thread and comes back in ``radio`` events. Needs no video stream."""
+        self._radio_call("POST", radio_id, "start", None, ok, err)
+
+    def stop_radio(self, radio_id: str, ok: Ok | None = None, err: Err | None = None) -> None:
+        """``POST /radio/{id}/stop``."""
+        self._radio_call("POST", radio_id, "stop", None, ok, err)
+
+    def radio_now_playing(
+        self, radio_id: str, song: str, ok: Ok | None = None, err: Err | None = None
+    ) -> None:
+        """``POST /radio/{id}/metadata {"song"}``: answers once the server took it, 409 when it
+        refused (or isn't there to ask)."""
+        self._radio_call("POST", radio_id, "metadata", {"song": song}, ok, err)
 
     # ---- stream markers (castwright/castwright#687) ----
 
