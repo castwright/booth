@@ -394,10 +394,11 @@ QFrame[cwRole="ads"], QWidget[cwRole="ads"] {{ background: {q("warning-soft")};
   border: 2px solid {q("warning-border")}; border-radius: {r}px; }}
 QFrame[cwRole="ads"] QLabel, QWidget[cwRole="ads"] QLabel {{ border: none;
   background: transparent; }}
-QFrame[cwRole="lost"], QWidget[cwRole="lost"] {{ background: {q("danger-soft")};
+QFrame[cwRole="lost"], QWidget[cwRole="lost"],
+QWidget[cwRole="muted-talking"] {{ background: {q("danger-soft")};
   border: 2px solid {q("danger")}; border-radius: {r}px; }}
-QFrame[cwRole="lost"] QLabel, QWidget[cwRole="lost"] QLabel {{ border: none;
-  background: transparent; }}
+QFrame[cwRole="lost"] QLabel, QWidget[cwRole="lost"] QLabel,
+QWidget[cwRole="muted-talking"] QLabel {{ border: none; background: transparent; }}
 QLineEdit, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QTextEdit {{
   background: {q("bg")}; color: {q("fg")}; border: 1px solid {q("control-border")};
   border-radius: {rc}px; padding: 3px 6px;

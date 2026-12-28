@@ -712,6 +712,12 @@ class Engine(QObject):
                     # `lost` out once the mic's back (castwright/castwright#611).
                     if "input" in d and "lost" not in d:
                         strip.pop("lost", None)
+                    # Same for `muted_talking` (castwright/castwright#874), but a strip that
+                    # isn't an input has no `input`: every whole strip carries its mute,
+                    # volume and sends. And unmuted is never talking into a muted mic.
+                    whole = all(k in d for k in ("mute", "volume", "sends"))
+                    if "muted_talking" not in d and (whole or d.get("mute") is False):
+                        strip.pop("muted_talking", None)
             self.changed.emit("audio")
         elif event in ("audio.monitor", "audio.guest", "audio.program"):
             # The headphones, the guest send or Program's master section changed.
