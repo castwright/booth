@@ -389,6 +389,11 @@ QPushButton[cwRole="live"] {{ background: {q("live")}; border-color: {q("live-de
 QPushButton[cwRole="live"]:hover {{ background: {q("live-deep")}; }}
 QLabel[cwRole="muted"] {{ color: {q("muted")}; }}
 QLabel[cwRole="danger"] {{ color: {q("danger")}; }}
+QLabel[cwRole="warning"] {{ color: {q("warning")}; }}
+QFrame[cwRole="ads"], QWidget[cwRole="ads"] {{ background: {q("warning-soft")};
+  border: 2px solid {q("warning-border")}; border-radius: {r}px; }}
+QFrame[cwRole="ads"] QLabel, QWidget[cwRole="ads"] QLabel {{ border: none;
+  background: transparent; }}
 QFrame[cwRole="lost"], QWidget[cwRole="lost"] {{ background: {q("danger-soft")};
   border: 2px solid {q("danger")}; border-radius: {r}px; }}
 QFrame[cwRole="lost"] QLabel, QWidget[cwRole="lost"] QLabel {{ border: none;

@@ -134,6 +134,10 @@ def empty_state() -> dict[str, Any]:
         # `pools`, `thresholds`, `food_run_ms`, `now_ms`), from the connect and every
         # `treats.queue` event. None for an engine without the queue.
         "treats": None,
+        # Twitch ad breaks (castwright/castwright#870): `ads.get`'s payload (`live`,
+        # `in_break`, `break_ends_at`, `next_break_at`, `snoozes_left`, `scopes_ok`, …), from
+        # the connect and every `ads` event. None for an engine without them.
+        "ads": None,
     }
 
 
@@ -290,10 +294,10 @@ class Engine(QObject):
     ``totals`` (the stream's totals and leaderboards), ``counts`` (viewers, subscribers and
     followers), ``alerts`` (the alert queue), ``goals`` (the goals and their progress),
     ``polls`` (the poll and its counts), ``predictions`` (the prediction and its totals),
-    ``marker`` (the last stream marker), ``active_theme`` (the theme overlays wear on stream),
-    ``tokens`` (the extra API
-    tokens), ``chat`` (the chat stream came or went; its lines come on :attr:`chat`),
-    ``providers`` (who provides what) or ``plugins`` (the plugins and their states).
+    ``marker`` (the last stream marker), ``ads`` (Twitch's ad breaks), ``active_theme`` (the
+    theme overlays wear on stream), ``tokens`` (the extra API tokens), ``chat`` (the chat
+    stream came or went; its lines come on :attr:`chat`), ``providers`` (who provides what) or
+    ``plugins`` (the plugins and their states).
     """
 
     changed = Signal(str)
@@ -670,6 +674,9 @@ class Engine(QObject):
             self.call("providers.get", ok=self._take_providers)
             self.call("plugins.list", ok=self._take_plugins)
             self.fetch_treats()
+            # Not in `hello`: ask. An engine from before ad breaks says "no method".
+            self.state["ads"] = None
+            self.fetch_ads()
             self.changed.emit("all")
         elif event == "program.scene":
             if s["program"] is not None:
@@ -783,6 +790,8 @@ class Engine(QObject):
             self._take_marker(d.get("marker"))
         elif event == "treats.queue":
             self._take_treats(d)
+        elif event == "ads":
+            self._take_ads(d)
         elif event == "stream.totals":
             if self._take_totals(d):
                 # Whatever of the new stream came before this, in case it came first.
@@ -1169,6 +1178,32 @@ class Engine(QObject):
                 ok(r)
 
         self.call("live.youtube-retry", {}, ok=done, err=err)
+
+    # ---- Twitch ad breaks (castwright/castwright#870) ----
+
+    def _take_ads(self, d: Any) -> None:
+        """The ad state, whole. Anything that isn't one leaves an engine without them (None)."""
+        good = isinstance(d, dict) and isinstance(d.get("live"), bool)
+        self.state["ads"] = d if good else None
+        self.changed.emit("ads")
+
+    def fetch_ads(self) -> None:
+        """``ads.get``. An older engine answers "no method" (``GET /ads`` 404s): ``ads`` stays
+        None."""
+        self.call("ads.get", ok=self._take_ads, err=lambda _w: self._take_ads(None))
+
+    def snooze_ad(self, ok: Ok | None = None, err: Err | None = None) -> None:
+        """``ads.snooze``: pushes Twitch's next break back. It answers with the state after the
+        snooze; 409 when it's refused (off air, nothing scheduled, no snoozes left, a sign-in
+        without ``channel:manage:ads``), 404 without a Twitch sign-in."""
+
+        def done(r: Any) -> None:
+            if isinstance(r, dict):
+                self._take_ads(r)
+            if ok:
+                ok(r)
+
+        self.call("ads.snooze", {}, ok=done, err=err)
 
     # ---- treats (booth#93) ----
 
