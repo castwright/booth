@@ -321,11 +321,77 @@ def test_the_guest_helper_names_the_mic_and_who_is_left_out(mixer):
     assert COSTREAM_DOC in h.doc.text()
 
 
-def test_no_guest_send_says_how_to_add_one(rig):
-    panel = rig.start(hello(guest=None))
+def no_guest():
+    """A show with a mic, two app strips and no guest send."""
+    strips = [
+        strip("mic", kind="pipewire-audio", input="ok"),
+        strip("music", kind="app-audio", input="ok"),
+        strip("discord", kind="app-audio", input="ok"),
+    ]
+    return hello(guest=None, strips=strips)
+
+
+def test_a_guest_send_is_set_up_from_the_booth(rig):
+    panel = rig.start(no_guest())
+    h = panel.guest_help
     assert not panel.guest_bus.isVisibleTo(panel)
-    assert "[audio.guest]" in panel.guest_help.pick.text()
     assert ("discord", "guest") not in panel.routing.cells
+    assert h.add.isVisibleTo(panel)
+    assert "not the guest's own strip" in h.pick.text()
+    # Only the mic to begin with: either app could be the guest.
+    assert {s: b.isChecked() for s, b in h.choices.items()} == {
+        "mic": True,
+        "music": False,
+        "discord": False,
+    }
+    h.choices["music"].setChecked(True)
+    # Something else in the mixer changing leaves the ticks alone.
+    rig.strip_event(strip("mic", kind="pipewire-audio", input="ok", volume=0.5))
+    assert h.choices["music"].isChecked()
+
+    h.add.click()
+    assert rig.calls("edit.apply")[-1]["params"] == {
+        "op": "add-guest",
+        "guest": {"sends": {"mic": "post", "music": "post"}},
+    }
+    assert not h.add.isEnabled(), "not twice while the engine is at it"
+    rig.reply("edit.apply", {"seq": 1, "change": {"seq": 1}})
+    # The engine says the show changed, and the booth reads the mixer again.
+    rig.send({"event": "scene.edited", "data": {"seq": 1}})
+    rig.reply("audio.get", hello()["audio"])
+    assert panel.guest_bus.isVisibleTo(panel)
+    assert ("discord", "guest") in panel.routing.cells
+    assert not h.add.isVisibleTo(panel)
+    assert not h.choices_box.isVisibleTo(panel)
+    assert "Castwright guest" in h.pick.text()
+
+
+@pytest.mark.parametrize(
+    ("error", "says"),
+    [
+        ("unknown variant `add-guest`, expected one of `set-item`", "too old"),
+        ("there's a guest send already", "there's a guest send already"),
+    ],
+)
+def test_a_guest_send_the_engine_refuses_says_why(rig, error, says):
+    panel = rig.start(no_guest())
+    h = panel.guest_help
+    h.add.click()
+    rig.send({"id": rig.calls("edit.apply")[-1]["id"], "error": {"message": error}})
+    assert h.problem.isVisibleTo(panel)
+    assert says in h.problem.text()
+    assert h.add.isEnabled()
+
+
+def test_a_guest_send_that_wasnt_saved_says_so(rig):
+    panel = rig.start(no_guest())
+    h = panel.guest_help
+    h.add.click()
+    rig.reply("edit.apply", {"seq": 1, "change": {"seq": 1, "save_error": "disk full"}})
+    rig.send({"event": "scene.edited", "data": {"seq": 1}})
+    rig.reply("audio.get", hello()["audio"])
+    assert "not saved to the show file: disk full" in h.problem.text()
+    assert h.problem.isVisibleTo(panel)
 
 
 def test_the_routing_grid_shows_and_sets_sends(rig, mixer):

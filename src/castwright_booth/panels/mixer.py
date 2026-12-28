@@ -419,7 +419,7 @@ class MixerPanel(PanelWidget):
         self._bus_editable: bool | None = None
         self.program_row = ProgramRow(Meter)
         self.guest_bus = BusRow(GUEST, self.set_guest, Meter)
-        self.guest_help = GuestHelp()
+        self.guest_help = GuestHelp(self.add_guest)
 
         self.routing_box = QWidget()
         self.routing_box.setObjectName("routing-section")
@@ -531,6 +531,14 @@ class MixerPanel(PanelWidget):
             for s in strips
             if not (isinstance(s.get("sends"), dict) and s["sends"].get(GUEST))
         ]
+        # Only voices to begin with. An app's strip might be the music or the guest, and one of
+        # those must never go in unasked.
+        self.guest_help.offer(
+            [
+                (src, self.name_of(src), self.is_voice(src))
+                for src in (s.get("source") for s in strips)
+            ]
+        )
         self.guest_help.show_guest(guest, left_out)
         # Only an engine that knows about the guest send says `guest` (null or not).
         self.guest_help.setVisible("guest" in audio and bool(strips))
@@ -735,6 +743,34 @@ class MixerPanel(PanelWidget):
 
     def set_guest(self, **change: Any) -> None:
         self._call("audio.guest.set", change)
+
+    def add_guest(self, sends: dict[str, str]) -> None:
+        """Sets up the guest send. The engine's ``scene.edited`` brings it into view."""
+        e = self.engine
+        if e is None or not e.is_open:
+            self.guest_help.show_problem("Not connected to the engine.")
+            return
+
+        def done(result: Any) -> None:
+            change = result.get("change") if isinstance(result, dict) else None
+            why = change.get("save_error") if isinstance(change, dict) else None
+            if why:
+                self.guest_help.show_problem(
+                    f"Set up, but not saved to the show file: {why}", set_up=True
+                )
+            else:
+                self.guest_help.show_problem("")
+
+        def failed(why: str) -> None:
+            if "add-guest" in why:
+                # "unknown variant `add-guest`": an engine from before it.
+                why = (
+                    "this engine is too old for it. Update the engine, or add an [audio.guest] "
+                    "table to the show file."
+                )
+            self.guest_help.show_problem(f"Couldn't set it up: {why}")
+
+        e.call("edit.apply", {"op": "add-guest", "guest": {"sends": sends}}, ok=done, err=failed)
 
     def duck(self, source: str, enabled: bool) -> None:
         self._call("audio.duck", {"source": source, "enabled": enabled})
