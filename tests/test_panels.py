@@ -155,6 +155,7 @@ def test_the_factory_makes_the_built_in_panels(settings):
     assert set(FACTORIES) == {
         *("scenes", "mixer", "sources", "destinations", "stats", "hitlist", "totals"),
         *("credits", "polls", "predictions", "treats", "accounts", "chat", "radio"),
+        "uploads",
     }
     assert make_panel("preview", settings) is None
     assert make_panel("editor", settings) is None
@@ -491,7 +492,7 @@ def test_each_panel_recovers_after_an_engine_restart(rig, settings, panel_id):
         assert panel.heading.text() != "Not connected."
     elif panel_id == "chat":
         assert panel.engine.is_open
-    elif panel_id == "radio":
+    elif panel_id in ("radio", "uploads"):
         assert panel.status.text() != "Not connected."
     else:
         assert rows(panel)[0][0] == "Twitch"

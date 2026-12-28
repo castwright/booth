@@ -31,6 +31,7 @@ from .layouts import LAYOUT_VERSION, LayoutSync
 from .local_engine import this_machines_engine
 from .panels import PanelWidget, TotalsPanel, make_panel
 from .panels.radio import has_radios
+from .panels.uploads import has_uploads
 from .plugins import PluginManager, plugin_dock_id, plugin_docks, resolve_plugin_url
 from .preview import PreviewPanel
 from .themes_ui import BoothThemes, ThemeDialog
@@ -45,6 +46,8 @@ DOCK_HOLD_MS = 10_000
 #: Set while the booth itself has the Radio dock hidden (an engine with no radios), so it
 #: comes back when an engine with radios connects, and a Radio dock the user closed doesn't.
 RADIO_HIDDEN = "docks/radio-hidden-by-booth"
+#: The same for the Uploads dock: an engine that can't upload, or has nothing to upload to.
+UPLOADS_HIDDEN = "docks/uploads-hidden-by-booth"
 
 
 @dataclass(frozen=True)
@@ -73,6 +76,7 @@ PANELS = (
     Panel("accounts", "Accounts", "castwright/booth#43"),
     Panel("chat", "Chat", "castwright/booth#29"),
     Panel("radio", "Radio", "castwright/castwright#857"),
+    Panel("uploads", "Uploads", "castwright/castwright#858"),
 )
 
 
@@ -240,6 +244,7 @@ class MainWindow(QMainWindow):
         self.tabifyDockWidget(d["destinations"], d["accounts"])
         self.tabifyDockWidget(d["destinations"], d["chat"])
         self.tabifyDockWidget(d["destinations"], d["radio"])
+        self.tabifyDockWidget(d["destinations"], d["uploads"])
         for dock in d.values():
             dock.show()
         d["preview"].raise_()
@@ -257,24 +262,38 @@ class MainWindow(QMainWindow):
             [int(h * 0.28), int(h * 0.36), int(h * 0.36)],
             Qt.Orientation.Vertical,
         )
+        self.fit_engine_docks()
+
+    def fit_engine_docks(self) -> None:
+        """The docks that come and go with what the engine has: Radio and Uploads."""
         self.fit_radio_dock()
+        self.fit_uploads_dock()
 
     def fit_radio_dock(self) -> None:
         """Hides the Radio dock, and its Docks menu entry, for an engine with no radio outputs
         (or one from before them). It comes back for one that has some, if this did the
         hiding. Until the engine has answered, it stays as it is."""
         has = has_radios(self.engine.state) if self.engine is not None else None
+        self._fit_dock("radio", has, RADIO_HIDDEN)
+
+    def fit_uploads_dock(self) -> None:
+        """The same for the Uploads dock: hidden for an engine that can't upload, or one with
+        no ``[[upload]]`` destinations and no jobs."""
+        has = has_uploads(self.engine.state) if self.engine is not None else None
+        self._fit_dock("uploads", has, UPLOADS_HIDDEN)
+
+    def _fit_dock(self, dock_id: str, has: bool | None, hidden_key: str) -> None:
         if has is None:
             return
-        dock = self.docks["radio"]
+        dock = self.docks[dock_id]
         dock.toggleViewAction().setVisible(has)
         self._quiet = True
         try:
             if not has and not dock.isHidden():
                 dock.hide()
-                self.settings.setValue(RADIO_HIDDEN, True)
-            elif has and self.settings.value(RADIO_HIDDEN, False, type=bool):
-                self.settings.remove(RADIO_HIDDEN)
+                self.settings.setValue(hidden_key, True)
+            elif has and self.settings.value(hidden_key, False, type=bool):
+                self.settings.remove(hidden_key)
                 dock.show()
         finally:
             self._quiet = False
@@ -297,7 +316,7 @@ class MainWindow(QMainWindow):
             except UnicodeEncodeError:
                 raw = QByteArray()
             if not raw.isEmpty() and self.restoreState(raw, LAYOUT_VERSION):
-                self.fit_radio_dock()
+                self.fit_engine_docks()
                 return
         self.default_layout()
 
@@ -484,6 +503,8 @@ class MainWindow(QMainWindow):
             self.url_docks.plugins_changed()
         if change == "radio":
             self.fit_radio_dock()
+        elif change == "uploads":
+            self.fit_uploads_dock()
         if s is None:
             return
         if self.themes is not None and change in ("all", "themes"):
