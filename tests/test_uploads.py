@@ -135,10 +135,10 @@ class FakeUploadEngine:
             if j["state"] in ("queued", "failed", "cancelled"):
                 j.update(state="queued", attempts=0, error=None, waiting=None)
         elif method == "uploads.cancel":
-            if j["state"] in ("done", "failed", "cancelled"):
+            if j["state"] in ("done", "cancelled"):
                 err(CallError(f"upload {j['id']} has ended: it's {j['state']}", 409))
                 return
-            if j["state"] == "queued":
+            if j["state"] in ("queued", "failed"):
                 j.update(state="cancelled", waiting=None)
         ok({"job": copy.deepcopy(j)})
 
@@ -265,7 +265,7 @@ def test_done_failed_and_cancelled_rows(rig, panel):
     assert failed.detail.text() == "not signed in to YouTube"
     assert failed.detail.property("cwRole") == "danger"
     assert failed.retry.isVisibleTo(panel)
-    assert not failed.cancel.isVisibleTo(panel)
+    assert failed.cancel.isVisibleTo(panel)
     assert not failed.open.isVisibleTo(panel)
     event(rig, job=job(2, YT, state="cancelled"))
     assert failed.pill.text == "Cancelled"
@@ -585,3 +585,34 @@ def test_an_uploads_dock_the_user_closed_stays_closed(window, rig, fake):
     rig.restart()
     assert dock.isHidden()
     assert dock.toggleViewAction().isVisible()
+
+
+def test_a_failed_job_can_be_cancelled(rig, panel):
+    failed = panel.rows[2]
+    failed.cancel.click()
+    assert failed.pill.text == "Cancelled"
+    assert not failed.cancel.isVisibleTo(panel)
+    assert failed.retry.isVisibleTo(panel)
+
+
+def test_a_replaced_job_leaves_the_list(rig, panel):
+    before = list(panel.rows)
+    assert 2 in before
+    event(rig, removed=2)
+    assert list(panel.rows) == [i for i in before if i != 2]
+    event(rig, removed=99)
+    assert list(panel.rows) == [i for i in before if i != 2]
+
+
+def test_the_engines_note_shows_under_the_row(rig, panel):
+    row = panel.rows[1]
+    assert not row.note.isVisibleTo(panel)
+    note = "the recording has no sidecar timing, so it couldn't be trimmed to the stream"
+    event(rig, job=job(1, YT, state="done", note=note))
+    assert row.note.isVisibleTo(panel)
+    assert row.note.text() == (
+        "The recording has no sidecar timing, so it couldn't be trimmed to the stream."
+    )
+    assert row.note.property("cwRole") == "warning"
+    event(rig, job=job(1, YT, state="done"))
+    assert not row.note.isVisibleTo(panel)
