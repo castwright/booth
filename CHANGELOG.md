@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.28](https://github.com/castwright/booth/compare/v0.1.27...v0.1.28) (2026-12-28)
+
+
+### Features
+
+* **live:** run the End stream sequence from the hold to end, with a step banner ([c95cbc6](https://github.com/castwright/booth/commit/c95cbc637a6ebc539a1132b9e5c0464a3f53d298))
+
 ## [0.1.27](https://github.com/castwright/booth/compare/v0.1.26...v0.1.27) (2026-12-28)
 
 
