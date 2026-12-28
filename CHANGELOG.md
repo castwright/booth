@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.24](https://github.com/castwright/booth/compare/v0.1.23...v0.1.24) (2026-12-28)
+
+
+### Features
+
+* **radio:** add a Radio dock for the engine's Icecast and SHOUTcast outputs ([96f11f0](https://github.com/castwright/booth/commit/96f11f0c052ccb168adeeeec660ebeca41111c33))
+
 ## [0.1.23](https://github.com/castwright/booth/compare/v0.1.22...v0.1.23) (2026-12-28)
 
 
