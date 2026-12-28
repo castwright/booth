@@ -2,7 +2,8 @@
 the strip-by-bus routing grid.
 
 Everything here goes through the engine (``audio.monitor.set``, ``audio.guest.set``,
-``audio.bus.set``, ``audio.set`` with ``sends``); the booth plays no audio itself. On an engine
+``audio.bus.set``, ``audio.set`` with ``sends``, and ``edit.apply`` to set a guest send up); the
+booth plays no audio itself. On an engine
 from before ``audio.bus.set`` (castwright/castwright#773), a ``[[bus]]``'s level and mute are
 shown but read-only.
 """
@@ -16,6 +17,7 @@ from typing import Any
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFrame,
     QGridLayout,
@@ -315,10 +317,13 @@ class RoutingGrid(QWidget):
 
 
 class GuestHelp(QWidget):
-    """What to pick in Discord, who the guest send leaves out, and the co-stream guide."""
+    """What to pick in Discord, who the guest send leaves out, and the co-stream guide. In a show
+    with no guest send, the strips to put in one and a button that sets it up."""
 
-    def __init__(self) -> None:
+    def __init__(self, set_up: Callable[[dict[str, str]], None]) -> None:
+        """``set_up(sends)`` asks the engine for a guest send with these strips."""
         super().__init__()
+        self.set_up = set_up
         self.setObjectName("guest-help")
         col = QVBoxLayout(self)
         col.setContentsMargins(0, 0, 0, 0)
@@ -333,14 +338,70 @@ class GuestHelp(QWidget):
         self.doc.setObjectName("guest-doc")
         self.doc.setOpenExternalLinks(True)
         self.doc.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
-        for w in (self.pick, self.left_out, self.doc):
+        #: The strips the guest would hear, by source id. Only shown while there's no send.
+        self.choices: dict[str, QCheckBox] = {}
+        self._offered: list[tuple[str, str]] | None = None
+        self.choices_box = QWidget()
+        self.choices_col = QVBoxLayout(self.choices_box)
+        self.choices_col.setContentsMargins(0, 0, 0, 0)
+        self.choices_col.setSpacing(2)
+        self.add = QPushButton("Set up a guest send")
+        self.add.setObjectName("guest-add")
+        self.add.setToolTip("Saved to the show. Undo in the scene editor takes it out again.")
+        self.add.clicked.connect(lambda *_: self._add())
+        self._problem_stays = False
+        self.problem = muted_label()
+        self.problem.setObjectName("guest-problem")
+        self.problem.setVisible(False)
+        restyle(self.problem, "danger")
+        for w in (self.pick, self.choices_box, self.add, self.problem, self.left_out, self.doc):
             col.addWidget(w)
 
+    def offer(self, strips: list[tuple[str, str, bool]]) -> None:
+        """The strips to choose from, as ``(source, name, ticked to begin with)``. Ticks already
+        changed stay while the strips are the same."""
+        offered = [(src, name) for src, name, _on in strips]
+        if offered == self._offered:
+            return
+        self._offered = offered
+        was = {src: box.isChecked() for src, box in self.choices.items()}
+        for box in self.choices.values():
+            self.choices_col.removeWidget(box)
+            box.setParent(None)
+            box.deleteLater()
+        self.choices = {}
+        for src, name, on in strips:
+            box = QCheckBox(name)
+            box.setObjectName(f"guest-hears-{src}")
+            box.setAccessibleName(f"The guest hears {name}")
+            box.setChecked(was.get(src, on))
+            self.choices[src] = box
+            self.choices_col.addWidget(box)
+
+    def _add(self) -> None:
+        self.show_problem("")
+        # Not twice while the engine is at it.
+        self.add.setEnabled(False)
+        self.set_up({src: "post" for src, box in self.choices.items() if box.isChecked()})
+
+    def show_problem(self, why: str, set_up: bool = False) -> None:
+        """What went wrong. With ``set_up`` the guest send is there all the same, so it stays up
+        once the send comes into view."""
+        self._problem_stays = set_up
+        self.add.setEnabled(True)
+        self.problem.setText(why)
+        self.problem.setVisible(bool(why))
+
     def show_guest(self, guest: dict[str, Any] | None, left_out: list[str]) -> None:
+        for w in (self.choices_box, self.add):
+            w.setVisible(guest is None)
+        if guest is not None and not self._problem_stays:
+            self.show_problem("")
         if guest is None:
             self.pick.setText(
-                "No guest send in this show. Add an <code>[audio.guest]</code> table to the "
-                "show file to set one up."
+                "No guest send in this show. Tick what a guest on a call should hear: your mic "
+                "and the music, but <b>not the guest's own strip</b> (Discord), or they'll hear "
+                "themselves come back late."
             )
             self.left_out.setVisible(False)
             return
