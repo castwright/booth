@@ -98,7 +98,9 @@ jobs:
   # failed jobs" announces it without building anything again. Only when
   # release-please cut the release (it calls this workflow): a manual re-attach
   # isn't announced. Booth releases several times a day, so only releases with
-  # new features are posted. discord-check.yml checks the webhook by hand.
+  # new features are posted. Re-running a failed build re-runs attach and this
+  # job too; the script doesn't post again if an earlier attempt did.
+  # discord-check.yml checks the webhook by hand.
   announce:
     name: Announce on Discord
     needs: attach
@@ -106,6 +108,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read # an earlier attempt that already posted means no second post
     steps:
       - uses: actions/checkout@v4
         with:
