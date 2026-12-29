@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.29](https://github.com/castwright/booth/compare/v0.1.28...v0.1.29) (2026-12-29)
+
+
+### Features
+
+* **live:** show the raid countdown in End stream ([0f6d477](https://github.com/castwright/booth/commit/0f6d47705bfb0f1c4dbe3390c943b7c819976286))
+
 ## [0.1.28](https://github.com/castwright/booth/compare/v0.1.27...v0.1.28) (2026-12-28)
 
 
