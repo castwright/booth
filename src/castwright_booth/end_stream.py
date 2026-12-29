@@ -10,7 +10,9 @@ further runs, so while the outputs are still up it leaves you live, and says so.
 
 A ``raid = "ask"`` step waits for a channel: the block asks for a login, with **Raid**
 (``end-stream.raid``) and **Skip raid** (``end-stream.raid-skip``), and the time left before
-the engine skips the raid itself.
+the engine skips the raid itself. Once Twitch has the raid it counts down before sending it
+(``raid-go``, castwright/castwright#898); Skip then leaves the raid going, and Cancel calls it
+off.
 
 Once the run is over (done, cancelled or failed) the outcome shows for :data:`FINAL_S`
 seconds, then the block hides. It follows the ``end_stream`` state (``hello`` or
@@ -40,6 +42,8 @@ from .panels.base import restyle
 
 #: How long the outcome stays up once the run is over.
 FINAL_S = 8
+
+SKIP_TIP = "End this step now and go on to the next"
 
 #: A mark per step state.
 MARKS = {
@@ -122,6 +126,8 @@ def status_line(run: dict[str, Any], label: str, now_ms: float) -> str:
     if waiting == "raid-target":
         when = f"{clock(left)} left, then" if left is not None else "else"
         return f"Pick a channel to raid: {when} the raid is skipped"
+    if waiting == "raid-go" and left is not None:
+        return f"{label}: waiting for the raid to go, up to {clock(left)} more"
     return label
 
 
@@ -167,7 +173,7 @@ class EndStreamBanner(QWidget):
         self.heading.setStyleSheet("font-weight: bold;")
         self.skip = QPushButton("Skip step")
         self.skip.setObjectName("end-stream-skip")
-        self.skip.setToolTip("End this step now and go on to the next")
+        self.skip.setToolTip(SKIP_TIP)
         self.skip.clicked.connect(self.press_skip)
         self.cancel = QPushButton("Cancel")
         self.cancel.setObjectName("end-stream-cancel")
@@ -345,6 +351,10 @@ class EndStreamBanner(QWidget):
                 not self.busy and not cancelling and run.get("waiting") not in (None, "action")
             )
             self.skip.setText("Skipping…" if self.busy == "skip" else "Skip step")
+            raiding = run.get("waiting") == "raid-go"
+            self.skip.setToolTip(
+                "Go on without waiting: Twitch still sends the raid" if raiding else SKIP_TIP
+            )
             self.cancel.show()
             self.cancel.setEnabled(not self.busy and not cancelling)
             if self.busy == "cancel":
@@ -352,7 +362,9 @@ class EndStreamBanner(QWidget):
             else:
                 self.cancel.setText("Cancel (stay live)" if live else "Cancel")
             self.cancel.setToolTip(
-                "Stop here: nothing further runs" + (", and the stream stays live" if live else "")
+                "Stop here: nothing further runs"
+                + (", the raid is called off" if raiding else "")
+                + (", and the stream stays live" if live else "")
             )
             asking = run.get("waiting") == "raid-target" and not cancelling
             if asking:

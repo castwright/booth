@@ -131,6 +131,9 @@ def test_the_words():
     assert status_line(run(2, "raid-target", 60), "Raid", MS) == (
         "Pick a channel to raid: 1:00 left, then the raid is skipped"
     )
+    assert status_line(run(2, "raid-go", 92), "Raid pal", MS) == (
+        "Raid pal: waiting for the raid to go, up to 1:32 more"
+    )
     assert status_line(run(4, "action"), "Stop the outputs", MS) == "Stop the outputs…"
     assert status_line(run(cancelling=True), "Hold", MS) == ("Hold: cancelling once this finishes…")
     assert final_line(run(run_state="done"), False) == "Stream ended"
@@ -326,6 +329,18 @@ def test_cancel_mid_call_waits_for_the_call(rig):
         "Stop the outputs (required): cancelling once this finishes…"
     )
     assert not bar.end_stream.cancel.isEnabled()
+
+
+def test_the_raid_countdown_says_what_skip_and_cancel_do_to_the_raid(rig):
+    bar = start(rig, state(run(2, "raid-go", 92)))
+    b = bar.end_stream
+    assert not b.raid_box.isVisible(), "the target is picked"
+    assert b.skip.isEnabled() and "still sends the raid" in b.skip.toolTip()
+    assert b.cancel.isEnabled() and b.cancel.toolTip() == (
+        "Stop here: nothing further runs, the raid is called off, and the stream stays live"
+    )
+    event(rig, state(run(3, "hold", 10)))
+    assert "raid" not in b.skip.toolTip() + b.cancel.toolTip()
 
 
 def test_once_off_air_cancel_doesnt_promise_live(rig):
