@@ -89,6 +89,18 @@ jobs:
   # The bench installs what CI builds. Built inside ubuntu:26.04, not on the
   # runner: Briefcase links the package against the build host's Python, and
   # the bench runs 3.14.
+  # The Discord release announcement, with stand-ins for curl and gh: no
+  # webhook, no secrets, no network. Not when release-assets builds a tag
+  # (inputs.ref): a tag from before the script doesn't have it.
+  release-scripts:
+    if: ${{ !inputs.ref }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends shellcheck
+      - run: shellcheck scripts/release/announce-discord.sh scripts/release/test-announce-discord.sh
+      - run: scripts/release/test-announce-discord.sh
+
   deb:
     name: .deb
     runs-on: ubuntu-26.04
