@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.30](https://github.com/castwright/booth/compare/v0.1.29...v0.1.30) (2026-12-29)
+
+
+### Features
+
+* a Booth logo, and use it as the installed app icon ([fdeca6e](https://github.com/castwright/booth/commit/fdeca6e9cd50c61a0b54ae54f9355fa4818d27c3))
+* **packaging:** the installed app icon is Booth's own logo ([dc574f8](https://github.com/castwright/booth/commit/dc574f89948413c3aa94e290bee463e2f3a39ffe))
+
 ## [0.1.29](https://github.com/castwright/booth/compare/v0.1.28...v0.1.29) (2026-12-29)
 
 
