@@ -92,3 +92,30 @@ jobs:
           gh release download "$TAG" -D all -p '*.deb' -p '*.dmg' -R "$GITHUB_REPOSITORY"
           bash scripts/release-sha256sums.sh all
           gh release upload "$TAG" all/SHA256SUMS --clobber -R "$GITHUB_REPOSITORY"
+
+  # Last, so the link never leads to a release with no installers on it. Its
+  # own job, so a problem at Discord can't touch the release, and "Re-run
+  # failed jobs" announces it without building anything again. Only when
+  # release-please cut the release (it calls this workflow): a manual re-attach
+  # isn't announced. Booth releases several times a day, so only releases with
+  # new features are posted. discord-check.yml checks the webhook by hand.
+  announce:
+    name: Announce on Discord
+    needs: attach
+    if: ${{ !cancelled() && needs.attach.result == 'success' && github.workflow == 'release-please' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+      - name: Announce the release
+        env:
+          DISCORD_RELEASES_WEBHOOK: ${{ secrets.DISCORD_RELEASES_WEBHOOK }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          ANNOUNCE_NAME: Castwright Booth
+          ANNOUNCE_FEATURES_ONLY: "1"
+        run: scripts/release/announce-discord.sh post "$TAG"
