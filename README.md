@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logos/icon.svg" alt="Booth" width="128">
+</p>
+
 # Castwright booth
 
 The native desktop control app for [Castwright](https://github.com/castwright/castwright), the broadcast engine. It's a Qt app (PySide6, with a little QML for the program preview) that talks to the engine over its API. It doesn't run any media itself — the engine does that, and the booth runs a show from it: scenes, the mixer, going live, the accounts, the alerts.
