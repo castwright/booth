@@ -1,13 +1,20 @@
-"""The program picture behind the editor's boxes, from the engine's ``GET /preview``.
+"""The picture behind the editor's boxes: what the scene looks like, as viewers would see it.
 
-``/preview`` is an MJPEG stream (``multipart/x-mixed-replace``, boundary ``cwframe``, each part
-with a ``Content-Length``). The editor only needs something to line boxes up against, so it
-asks for a low rate and keeps the newest frame. This is the remote-friendly path; the live
-program panel (castwright/booth#3) has its own.
+For the scene on program, the engine's ``GET /preview`` (:class:`PreviewStill`): an MJPEG stream
+(``multipart/x-mixed-replace``, boundary ``cwframe``, each part with a ``Content-Length``). The
+editor only needs something to line boxes up against, so it asks for a low rate and keeps the
+newest frame. This is the remote-friendly path; the live program panel (castwright/booth#3) has
+its own.
+
+For any other scene, the engine's ``scene.still`` (:class:`SceneStillFeed`, castwright/booth#188):
+the scene drawn apart from the program, about once a second, through the same one-at-a-time
+queue as the scene list's thumbnails. A still is at most 640 pixels wide, and it never starts a
+source: one that isn't running shows its fallback or nothing (see :mod:`..panels.stills`).
 """
 
 from __future__ import annotations
 
+import contextlib
 import re
 
 from PySide6.QtCore import QObject, QTimer, QUrl, Signal
@@ -15,8 +22,13 @@ from PySide6.QtGui import QImage
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
 from ..engine import Engine
+from ..panels.stills import Still, StillQueue
 
 STILL_FPS = 2
+#: How long a scene's still waits after the last one came before it asks again.
+SCENE_STILL_MS = 1000
+#: The widest still the engine draws.
+SCENE_STILL_MAX = 640
 RETRY_MS = 3000
 _LENGTH = re.compile(rb"content-length:\s*(\d+)", re.IGNORECASE)
 
@@ -113,3 +125,86 @@ class PreviewStill(QObject):
         reply.deleteLater()
         if self._engine is not None:
             self._retry.start(RETRY_MS)
+
+
+class SceneStillFeed(QObject):
+    """Asks for one scene's still, again and again, while wanted, and says each new one."""
+
+    #: The scene's newest still.
+    frame = Signal(object)
+    #: :attr:`unavailable` changed.
+    availability = Signal()
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._engine: Engine | None = None
+        self._queue: StillQueue | None = None
+        self._scene: str | None = None
+        self._width = 0
+        self._again = QTimer(self)
+        self._again.setSingleShot(True)
+        self._again.timeout.connect(self._ask)
+
+    @property
+    def scene(self) -> str | None:
+        return self._scene
+
+    @property
+    def unavailable(self) -> str | None:
+        """Why there are no stills (see :class:`StillQueue`), or None."""
+        return self._queue.unavailable if self._queue is not None else None
+
+    def want(self, engine: Engine | None, scene: str | None, width: int) -> None:
+        """Stills of ``scene`` from ``engine``, about ``width`` pixels across; None stops."""
+        width = max(64, min(SCENE_STILL_MAX, round(width / 64) * 64)) if width else 0
+        if not (engine and scene and width):
+            engine, scene, width = None, None, 0
+        if (engine, scene, width) == (self._engine, self._scene, self._width):
+            return
+        self.stop()
+        if engine is None:
+            return
+        self._engine, self._scene, self._width = engine, scene, width
+        self._queue = StillQueue.of(engine)
+        self._queue.got.connect(self._got)
+        self._queue.availability.connect(self._availability)
+        engine.changed.connect(self._changed)
+        self._ask()
+
+    def stop(self) -> None:
+        self._again.stop()
+        if self._queue is not None:
+            for sig, slot in (
+                (self._queue.got, self._got),
+                (self._queue.availability, self._availability),
+            ):
+                with contextlib.suppress(RuntimeError, TypeError):
+                    sig.disconnect(slot)
+            if self._scene is not None:
+                self._queue.drop({self._scene}, self._width)
+        if self._engine is not None:
+            with contextlib.suppress(RuntimeError, TypeError):
+                self._engine.changed.disconnect(self._changed)
+        self._engine, self._queue, self._scene, self._width = None, None, None, 0
+
+    def _ask(self) -> None:
+        e, q = self._engine, self._queue
+        if e is None or q is None or self._scene is None or not e.is_open:
+            return
+        q.ask(self._scene, self._width)
+
+    def _availability(self) -> None:
+        self.availability.emit()
+        self._ask()
+
+    def _got(self, scene: str, width: int, still: Still) -> None:
+        if scene != self._scene or width != self._width:
+            return
+        self.frame.emit(still)
+        self._again.start(SCENE_STILL_MS)
+
+    def _changed(self, change: str) -> None:
+        # Back from a drop: start asking again. An edit shows at the next still anyway.
+        if change == "all":
+            self._again.stop()
+            self._ask()

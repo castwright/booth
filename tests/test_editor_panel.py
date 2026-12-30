@@ -744,3 +744,64 @@ def test_a_mevo_stream_is_a_camera_and_a_plain_stream_isnt(ed, qtbot):
     }
     assert camera_source({"source": "mevo"}, cfg) == "mevo"
     assert camera_source({"source": "relay"}, cfg) is None
+
+
+# ---- the picture behind the boxes (booth#188) ----
+
+
+def pick_scene(panel, sid):
+    panel.scene_pick.activated.emit(panel.scene_pick.findData(sid))
+    assert panel.scene_id == sid
+
+
+def test_a_scene_off_program_shows_its_own_still_behind_the_boxes(qtbot, ed):
+    stills = ed.sock.stills
+    assert ed.on_program() and not stills.asked_for(), "on program: the program stream, no stills"
+    pick_scene(ed, "brb")
+    qtbot.waitUntil(lambda: ed.canvas.still_shown)
+    assert stills.asked_for() and set(stills.asked_for()) == {"brb"}
+    assert all(w <= 640 for _s, w, _t in stills.asked), "the engine draws 640 at most"
+    # It keeps coming, about once a second, one at a time.
+    qtbot.waitUntil(lambda: len(stills.asked_for("brb")) >= 3, timeout=5000)
+    gaps = [b[2] - a[2] for a, b in zip(stills.asked, stills.asked[1:], strict=False)]
+    assert min(gaps) > 0.8, gaps
+    assert stills.most == 1
+    assert not ed.preview_note.isVisible(), "every source live: nothing to say"
+
+    # Back to the scene on program: the stills stop.
+    pick_scene(ed, "main")
+    n = len(stills.asked)
+    qtbot.wait(1500)
+    assert len(stills.asked) <= n + 1, "at most the one already asked for"
+
+
+def test_hidden_the_editor_stops_asking(qtbot, ed):
+    stills = ed.sock.stills
+    pick_scene(ed, "brb")
+    qtbot.waitUntil(lambda: len(stills.asked_for("brb")) >= 1)
+    ed.hide()
+    assert not ed.canvas.still_shown
+    n = len(stills.asked)
+    qtbot.wait(1500)
+    assert len(stills.asked) <= n + 1
+
+
+def test_the_preview_says_which_sources_arent_live(qtbot, ed):
+    # Another scene on program, so "main" (the camera and the logo) is the one off program.
+    ed.sock.stills.down = {"cam"}
+    ed.engine.state["program"] = {"scene": "brb"}
+    ed.render()
+    assert not ed.on_program()
+    qtbot.waitUntil(lambda: ed.preview_note.isVisible())
+    assert ed.preview_note.text() == "Preview (off program). Not live: Camera (placeholder)"
+    assert ed.canvas.still_shown
+    ed.sock.stills.down = set()
+    qtbot.waitUntil(lambda: not ed.preview_note.isVisible(), timeout=5000)
+
+
+def test_without_the_full_token_it_says_why_there_is_no_preview(qtbot, ed):
+    ed.sock.stills.refuse = {"code": 403, "message": "the overlay token can't draw stills"}
+    pick_scene(ed, "brb")
+    qtbot.waitUntil(lambda: ed.preview_note.isVisible())
+    assert "full API token" in ed.preview_note.text()
+    assert not ed.canvas.still_shown

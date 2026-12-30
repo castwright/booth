@@ -60,6 +60,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..engine import OPEN, Engine
+from ..panels.stills import NEEDS_FULL_TOKEN, Still, not_live_text
 from . import filters as fl
 from . import geometry as g
 from . import ops
@@ -82,7 +83,7 @@ from .model import (
 )
 from .obs_import import ObsImportDialog, WindowPass, ids_in, where
 from .overlays import OverlayDialog, OverlayTokens
-from .still import PreviewStill
+from .still import PreviewStill, SceneStillFeed
 
 _KEEP = object()
 
@@ -597,8 +598,19 @@ class SceneEditor(QWidget):
         self.split = split
         col.addWidget(split, 1)
 
+        # Under the canvas: what the picture behind the boxes can't show yet.
+        self.preview_note = QLabel()
+        self.preview_note.setObjectName("editor-preview-note")
+        self.preview_note.setProperty("cwRole", "muted")
+        self.preview_note.setWordWrap(True)
+        self.preview_note.hide()
+        col.addWidget(self.preview_note)
+
         self.still = PreviewStill(self)
         self.still.frame.connect(self.canvas.set_still)
+        self.scene_still = SceneStillFeed(self)
+        self.scene_still.frame.connect(self._scene_still_came)
+        self.scene_still.availability.connect(lambda: self._note_preview(None))
 
         self.render()
 
@@ -950,14 +962,44 @@ class SceneEditor(QWidget):
             self.render()
 
     def _render_still(self) -> None:
-        """The program picture behind the boxes, while this scene is the one on program."""
-        wanted = self._shown and self.is_open and self.on_program()
-        if not wanted:
-            self.still.want(None, 0)
-            self.canvas.set_still(None)
-            return
+        """The picture behind the boxes: the program while this scene is on it, else the scene's
+        own still, so a scene can be laid out against what it will look like (booth#188)."""
+        showing = self._shown and self.is_open and bool(self.scene_id)
         dpr = self.devicePixelRatioF() or 1.0
-        self.still.want(self.engine, int(max(320, self.canvas.viewport().width()) * dpr))
+        width = int(max(320, self.canvas.viewport().width()) * dpr)
+        if showing and self.on_program():
+            self.scene_still.want(None, None, 0)
+            self.still.want(self.engine, width)
+            self._note_preview(None)
+        elif showing:
+            self.still.want(None, 0)
+            self.scene_still.want(self.engine, self.scene_id, width)
+            self._note_preview(None)
+        else:
+            self.still.want(None, 0)
+            self.scene_still.want(None, None, 0)
+            self.canvas.set_still(None)
+            self._note_preview(None)
+
+    def _scene_still_came(self, still: Still) -> None:
+        if still.scene != self.scene_id or self.on_program() or not self._shown:
+            return
+        self.canvas.set_still(still.image)
+        self._note_preview(still)
+
+    def _note_preview(self, still: Still | None) -> None:
+        """Says which sources a scene's still couldn't show live: a still never starts one."""
+        unavailable = self.scene_still.unavailable if self.scene_still.scene else None
+        if unavailable == NEEDS_FULL_TOKEN:
+            text = "No preview of scenes off program: it needs the engine's full API token."
+        elif unavailable is not None:
+            text = "No preview of scenes off program: this engine is too old to draw one."
+        else:
+            names = {s["id"]: s.get("name") or s["id"] for s in (self.cfg or {}).get("sources", [])}
+            missing = not_live_text(still, names)
+            text = f"Preview (off program). {missing}" if missing else ""
+        self.preview_note.setText(text)
+        self.preview_note.setVisible(bool(text))
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
