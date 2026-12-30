@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.31](https://github.com/castwright/booth/compare/v0.1.30...v0.1.31) (2026-12-30)
+
+
+### Features
+
+* **editor:** preview a scene that isn't on program behind its boxes ([8f7c842](https://github.com/castwright/booth/commit/8f7c842fe06fb5a2e9494de4b85478afcc091364))
+* **editor:** preview a scene that isn't on program behind its boxes ([0accfce](https://github.com/castwright/booth/commit/0accfce0616e37861b7a37a1cc5b1d93c57310bb))
+
 ## [0.1.30](https://github.com/castwright/booth/compare/v0.1.29...v0.1.30) (2026-12-29)
 
 
