@@ -746,7 +746,7 @@ def test_a_mevo_stream_is_a_camera_and_a_plain_stream_isnt(ed, qtbot):
     assert camera_source({"source": "relay"}, cfg) is None
 
 
-# ---- the picture behind the boxes (booth#187) ----
+# ---- the picture behind the boxes (booth#188) ----
 
 
 def pick_scene(panel, sid):

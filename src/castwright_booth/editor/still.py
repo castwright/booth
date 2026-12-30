@@ -6,7 +6,7 @@ editor only needs something to line boxes up against, so it asks for a low rate 
 newest frame. This is the remote-friendly path; the live program panel (castwright/booth#3) has
 its own.
 
-For any other scene, the engine's ``scene.still`` (:class:`SceneStillFeed`, castwright/booth#187):
+For any other scene, the engine's ``scene.still`` (:class:`SceneStillFeed`, castwright/booth#188):
 the scene drawn apart from the program, about once a second, through the same one-at-a-time
 queue as the scene list's thumbnails. A still is at most 640 pixels wide, and it never starts a
 source: one that isn't running shows its fallback or nothing (see :mod:`..panels.stills`).

@@ -963,7 +963,7 @@ class SceneEditor(QWidget):
 
     def _render_still(self) -> None:
         """The picture behind the boxes: the program while this scene is on it, else the scene's
-        own still, so a scene can be laid out against what it will look like (booth#187)."""
+        own still, so a scene can be laid out against what it will look like (booth#188)."""
         showing = self._shown and self.is_open and bool(self.scene_id)
         dpr = self.devicePixelRatioF() or 1.0
         width = int(max(320, self.canvas.viewport().width()) * dpr)
